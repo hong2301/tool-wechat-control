@@ -1,0 +1,47 @@
+{
+  "enabled": true,
+  "self_name": "salingo",
+  "peer": "@dobadoo",
+  "dm": [
+    "泰运长临",
+    "卷心菜"
+  ],
+  "groups": [
+    "在五和🏡",
+    "思清慧慧会养猫了"
+  ],
+  "group_reply_probability": 0.33,
+  "reply_when_mentioned": true,
+  "max_age_minutes": 10,
+  "skip_keywords": [
+    "公众号",
+    "服务号",
+    "订阅号",
+    "系统通知",
+    "微信团队",
+    "文件传输助手",
+    "微信支付",
+    "腾讯",
+    "通知"
+  ],
+  "skip_chat_ids": [],
+  "sensitive": {
+    "enabled": true,
+    "keywords": [
+      "转账",
+      "红包",
+      "银行卡",
+      "密码",
+      "身份证",
+      "验证码",
+      "地址",
+      "电话",
+      "汇款",
+      "借条"
+    ],
+    "action": "log_only"
+  },
+  "max_replies_per_hour": 5,
+  "reply_if_last_is_me": false,
+  "reply_settle_seconds": 12
+}
