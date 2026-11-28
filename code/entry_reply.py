@@ -16,8 +16,11 @@ if __package__ in (None, ""):
     # code/entry_reply.py → 项目根（保证 import code.xxx 能用）
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from code.common.logs import get_logger  # noqa: E402
 from code.reply.client import check_peer  # noqa: E402
 from code.reply.service import reply_loop  # noqa: E402
+
+log = get_logger(__name__)
 
 
 def run() -> int:
@@ -32,14 +35,15 @@ def run() -> int:
     # 启动自检：AI peer 必须在 mesh 上，否则立刻报错（别等发消息才失败）
     chk = check_peer()
     if not chk.get("ok"):
-        print(f"[FAIL] AI peer 不可用：{chk.get('error')}", file=sys.stderr, flush=True)
+        log.error("AI peer 不可用：%s", chk.get("error"))
         return 2
-    print(f"AI peer: {chk['addr']}（配置目标 {chk['target']}）", flush=True)
-    print(f"自动回复启动：interval={args.interval}s dry_run={args.dry_run} "
-          f"timeout={args.timeout}s", flush=True)
+    log.info("AI peer: %s（配置目标 %s）", chk["addr"], chk["target"])
+    log.info("自动回复启动：interval=%ss dry_run=%s timeout=%ss",
+             args.interval, args.dry_run, args.timeout)
     r = reply_loop(interval=args.interval, dry_run=args.dry_run,
                    rules_path=args.rules, timeout_ms=args.timeout * 1000)
-    print(f"结束：{r.get('rounds')} 轮，处理 {len(r.get('handled') or [])} 个", flush=True)
+    log.info("结束：%s 轮，处理 %s 个", r.get("rounds"),
+             len(r.get("handled") or []))
     return 0
 
 
