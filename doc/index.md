@@ -260,11 +260,12 @@ python code/cli.py monitor --no-backfill       # 不回溯当天，只从当前�
 |---|---|
 | `interval` | 轮询间隔秒（默认 300，最小 5） |
 | `window` | 每轮解析的时间窗口秒（默认 300，最小 10） |
-| `out_path` | CSV 路径（默认 `data/pending_reply.csv`） |
+| `out_dir` | 输出目录（默认 `data/pending_reply`） |
 | `once` | 只跑一轮 |
 | `backfill_today` | 启动时回溯当天 00:00 到现在（默认 True） |
 
-输出 CSV 列：`time, name, content`；`name` 群聊为 `群名/发言人`，单聊为对方名，自己为 `我`。
+输出：一个会话一个 CSV（`data/pending_reply/<会话名>.csv`），列 `time, name, content`；
+`name` 群聊为发言人，单聊为对方名，自己为 `我`。
 
 低开销：SQL 按 `create_time` 过滤 + 源库没变不解密 + 不解析媒体 + `msg_id` 去重。
 

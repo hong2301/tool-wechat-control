@@ -142,8 +142,8 @@ python code/cli.py monitor --interval 60       # 每 1 分钟
 python code/cli.py monitor --once              # 只跑一轮（测试）
 ```
 
-- 输出：`data/pending_reply.csv`，列 `time, name, content`
-- `name`：群聊是 `群名/发言人`，单聊是对方名，自己发的是 `我`
+- 输出：`data/pending_reply/<会话名>.csv`（一个联系人/群一个文件），列 `time, name, content`
+- `name`：群聊是发言人，单聊是对方名，自己发的是 `我`
 - 低开销：只查时间窗口内的行；源库没变不解密；不解析媒体
 - 首轮会回溯当天 00:00 到现在，之后增量；跨天自动清空
 

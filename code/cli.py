@@ -8,7 +8,7 @@
 ===================== ==================================================
 status                微信状态（启动 / 登录 / 账号目录 / 密钥 / 引擎）
 send                  给联系人/群聊发送文本或文件（隐藏桌面）
-monitor               常驻监听新消息 → data/pending_reply.csv
+monitor               常驻监听新消息 → data/pending_reply/<会话>.csv
 info                  库概况（分片 / 会话表 / 消息数 / 时间跨度）
 chats                 会话列表
 contacts              联系人列表
@@ -230,7 +230,7 @@ def cmd_monitor(a) -> int:
     from code.func import monitor
     if not a.json:
         print(f"监听中… 间隔 {a.interval}s，窗口 {a.window}s，Ctrl+C 停止")
-    r = monitor(interval=a.interval, window=a.window, out_path=a.out,
+    r = monitor(interval=a.interval, window=a.window, out_dir=a.out,
                 once=a.once, backfill_today=not a.no_backfill,
                 on_progress=None if a.json else (lambda info: print(
                     f"  第 {info['round']} 轮：新 {info['new']} 条，当天累计 {info['today']} 条")))
@@ -398,7 +398,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("monitor", help="常驻监听新消息，写待回复 CSV")
     p.add_argument("--interval", type=int, default=300, help="轮询间隔秒（默认 300）")
     p.add_argument("--window", type=int, default=300, help="每次解析的时间窗口秒（默认 300）")
-    p.add_argument("--out", help="CSV 路径（默认 data/pending_reply.csv）")
+    p.add_argument("--out", help="输出目录（默认 data/pending_reply）")
     p.add_argument("--once", action="store_true", help="只跑一轮（测试）")
     p.add_argument("--no-backfill", action="store_true", help="不回溯当天历史")
     p.set_defaults(func=cmd_monitor)
