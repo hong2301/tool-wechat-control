@@ -47,5 +47,14 @@ def run() -> int:
     return 0
 
 
+def _enable_dpi():
+    try:
+        from code.common import dpi as _dpi
+        _dpi.enable()
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
+    _enable_dpi()
     sys.exit(run())

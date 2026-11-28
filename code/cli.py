@@ -452,6 +452,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--y", type=int)
     p.set_defaults(func=cmd_points)
 
+    p = sub.add_parser("dpi", help="屏幕 / 缩放 / DPI 感知自检（部署用）")
+    p.set_defaults(func=cmd_dpi)
+
     return ap
 
 
@@ -480,6 +483,11 @@ def _extract_global_flags(argv):
     return as_json, verbose, level, rest
 
 
+def cmd_dpi(a):
+    from code.func import screen_info
+    return _print_result(screen_info(), getattr(a, "json", False))
+
+
 def main(argv=None) -> int:
     _reconfigure_stdout()
     raw = list(sys.argv[1:] if argv is None else argv)
@@ -496,6 +504,9 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     args.json = as_json
     logs.setup(level=level, console=verbose)
+    # 点位是物理像素：进程一启动就声明 DPI 感知，否则 125%/150% 下整体偏移
+    from code.common import dpi as _dpi
+    _dpi.enable()
     args.verbose = verbose or getattr(args, "verbose", False)
 
     _RUN["command"] = args.cmd
