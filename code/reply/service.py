@@ -87,14 +87,26 @@ def _mark_handled(chat_id: str, last_ts: int) -> None:
 
 
 def _recent_messages(chat_id: str, limit: int = CONTEXT_LIMIT) -> list:
-    """取会话最近 N 条消息（时间升序）。"""
+    """取会话最近 N 条消息（时间升序）。
+
+    必须传 ``wxid``（本人账号）：引擎只有在拿到 own_wxid 时才用 Name2Id 权威判定
+    ``side``，否则退回 ``is_sender = (origin_source == 1)`` 的兜底 —— 那个兜底在
+    「本机发出的消息」上会把对方消息也标成我方（Dobadoo 这种没发过消息的新账号
+    100% 踩中），导致 reply 判成「最后一句是我」而永远不回。
+    """
     r = wx_source.resolve_default()
     if not r["ok"]:
         return []
     d = r["data"]["decrypted_dir"]
+    own = None
+    try:
+        from code.atom import wx_contact
+        own = wx_contact.infer_own_wxid(d)
+    except Exception:
+        log.warning("推断本人 wxid 失败，side 判定可能退化为 origin_source")
     try:
         data = wx_message.load_chat_messages(d, chat_id, desc=True, limit=limit,
-                                             resolve_media=False)
+                                             wxid=own, resolve_media=False)
         msgs = data.get("messages") or []
         msgs.reverse()
         return msgs
