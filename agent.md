@@ -132,22 +132,36 @@ python code/cli.py send --contact 张三 --text "资料发你了" --file "D:/pat
 
 文件发送失败（路径无效/文件不存在）返回 `ERR_FILE_SEND_FAILED`，会自动关掉文件选择器。
 
-### `monitor()` — 常驻监听新消息
+### `monitor()` — 常驻监听，维护待回复会话列表
 
-**场景**：后台常驻，把当天所有消息整理成待回复列表（CSV），给 AI/人回复用。
+**场景**：后台常驻，找出「最近 5 分钟有新消息、且最后一句不是我」的会话，列为待回复。
 
 ```bash
-python code/cli.py monitor                     # 每秒检查，每次看最近 5 分钟
-python code/cli.py monitor --window 600        # 窗口 10 分钟
-python code/cli.py monitor --once              # 只跑一轮（测试）
+python code/cli.py monitor                     # 每秒检查，只看最近 5 分钟
+python code/cli.py monitor --self-name salingo  # 自己的微信名（默认 salingo）
+python code/cli.py monitor --ttl 600            # 待回复超 10 分钟淘汰
+python code/cli.py monitor --once               # 只跑一轮（测试）
 ```
 
-- 输出：`data/pending_reply/`
-  - `_index.csv`：当天全部消息，**按时间倒序**（最新在最上面，带会话列）
-  - `<会话名>.csv`：按联系人/群分文件，列 `time, name, content`
-- `name`：群聊是发言人，单聊是对方名，自己发的是 `我`
-- 低开销：每秒只做一次 stat，源库没变就跳过解析；解密只重解变化的库；不解析媒体
-- 首轮会回溯当天 00:00 到现在，之后增量；跨天自动清空
+- 输出：`data/pending_reply.csv`（`chat, last_time, status`）+ `data/reply_state.json`
+- 状态：`pending`（待回复）/ `replying`（回复中）
+- 进入条件：5 分钟内有新消息，且最后一句**不是**我发的
+- 淘汰：进入列表超过 `--ttl`（默认 600 秒）自动移除
+- 扫描时先排除 `replying`；没有新消息的会话跳过
+- 低开销：每秒只 stat 源库，没变化不解析；不存消息内容（要回复时再翻库）
+- 点位是**屏幕绝对坐标**（mouse_coords 读到的值），运行时自动转客户区
+
+### `serve()` — 局域网测试页面
+
+```bash
+python code/cli.py serve --port 8765
+# 浏览器/手机打开 http://<本机IP>:8765
+```
+
+页面里能点：状态、发文本/文件、待回复列表、监听开关、点位编辑，
+以及**每个原子函数单独测试**（窗口初始化/加载聊天/回复文本/发送文件/点击/输入/回车/切桌面）。
+
+AI 回复模块（还没做）从 `pending` 取会话 → `mark_replying()` → 回复 → `mark_done()`。
 
 ### `backup()` / `decrypt_only()` — 解密（一般不用手动调）
 

@@ -13,7 +13,9 @@
 | `f_parse.py` | `parse_database(...)` | 解析消息（核心） |
 | `f_query.py` | `query_contact(contact, ...)` | 按联系人解析 |
 | `f_send.py` | `send_to(contact, text=None, file_path=None)` | 给联系人/群聊发文本或文件（隐藏桌面） |
-| `f_monitor.py` | `monitor(interval=1, window=300, out_dir=None)` | 常驻监听 → `data/pending_reply/`（`_index.csv` + 各会话 csv） |
+| `f_monitor.py` | `monitor(interval=1, window=300, self_name="salingo", pending_ttl=600)` | 待回复会话状态机 → `data/pending_reply.csv` + `data/reply_state.json` |
+
+局域网测试页面在 `code/web/server.py`（`cli serve`），只调用上面这些函数，不含业务逻辑。
 | `f_backup.py` | `backup(...)` | 解密（缺密钥自动提取） |
 | `f_decrypt.py` | `decrypt_only(...)` | 只解密（不碰微信进程） |
 
@@ -31,7 +33,7 @@ parse_database ─> resolve ──> timerange ──> find_chats / chat_table_in
                ─> wx_message.parse_chat ──> output.write_records
 query_contact  ─> parse_database(chat=contact)
 send_to       ─> wx_window.init_window ─> wx_chat.load_chat ─> wx_reply.send_text / wx_file.send_file
-monitor       ─> wx_source.resolve_default ─> wx_message.poll_window ─> pending_reply/<会话>.csv
+monitor       ─> wx_source.resolve_default ─> wx_message.poll_window ─> 会话状态机（pending/replying）
 backup      ──> wx_data_dir.resolve ──> wx_key.ensure ──> wx_decrypt.decrypt_tree
 decrypt_only ─> backup(auto_extract_key=False)
 ```

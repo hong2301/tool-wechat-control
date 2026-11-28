@@ -100,7 +100,9 @@ wx_file.send_file(path)   点文件按钮(点位 send_file_button) → 文件选
 
 - **原子函数不自己调 init_window**，顺序由功能函数保证
 - 全部走 `SendMessage`（窗口消息），不碰真实鼠标键盘、不抢主桌面焦点
-- 点位存 `~/.wechat_controller/points.json`，坐标是**客户区相对坐标**（窗口挪到哪都不变）
+- 点位存 `~/.wechat_controller/points.json`，坐标是**屏幕绝对坐标**（mouse_coords 读到的值）；
+  发消息前用 `desk.point_to_client()` 转成客户区（`SendMessage` 的 lParam 要客户区坐标）。
+  窗口固定在隐藏桌面 (960,30) 时屏幕坐标稳定；挪窗口就要重采。
 
 ## 踩过的坑（改这里之前看）
 

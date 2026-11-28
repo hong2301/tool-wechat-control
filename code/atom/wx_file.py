@@ -138,8 +138,10 @@ def send_file(path: str, hwnd: int = None, wait: float = 1.2,
     desktop_name = desk.HIDDEN if desk.find_window(desk.HIDDEN, "微信", "Qt") else desk.MAIN
     before = {w["hwnd"] for w in desk.windows(desktop_name)}
 
-    log.info("发送文件 %s（点击文件按钮 %s,%s）", abs_path, pt["x"], pt["y"])
-    wx_input.click(h, pt["x"], pt["y"])
+    cx, cy = desk.point_to_client(h, pt)
+    log.info("发送文件 %s（文件按钮屏幕 %s,%s -> 客户区 %s,%s）",
+             abs_path, pt["x"], pt["y"], cx, cy)
+    wx_input.click(h, cx, cy)
 
     dialog = _wait_dialog(desktop_name, before, timeout)
     if not dialog:

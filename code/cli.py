@@ -8,7 +8,8 @@
 ===================== ==================================================
 status                微信状态（启动 / 登录 / 账号目录 / 密钥 / 引擎）
 send                  给联系人/群聊发送文本或文件（隐藏桌面）
-monitor               常驻监听新消息 → data/pending_reply/<会话>.csv
+monitor               常驻监听 → 待回复会话列表 data/pending_reply.csv
+serve                 局域网测试页面（浏览器/手机点按钮）
 info                  库概况（分片 / 会话表 / 消息数 / 时间跨度）
 chats                 会话列表
 contacts              联系人列表
@@ -230,11 +231,31 @@ def cmd_monitor(a) -> int:
     from code.func import monitor
     if not a.json:
         print(f"监听中… 间隔 {a.interval}s，窗口 {a.window}s，Ctrl+C 停止")
-    r = monitor(interval=a.interval, window=a.window, out_dir=a.out,
-                once=a.once, backfill_today=not a.no_backfill,
+    r = monitor(interval=a.interval, window=a.window,
+                out_path=a.out, state_path=a.state,
+                self_name=a.self_name, pending_ttl=a.ttl,
+                once=a.once,
                 on_progress=None if a.json else (lambda info: print(
-                    f"  第 {info['round']} 轮：新 {info['new']} 条，当天累计 {info['today']} 条")))
+                    f"  第 {info['round']} 轮：新待回复 {info['touched']}，"
+                    f"pending={info['pending']} replying={info['replying']} "
+                    f"淘汰={info['expired']}")))
     return _print_result(r, a.json)
+
+
+def cmd_serve(a) -> int:
+    from code.web.server import serve
+    import socket
+    print(f"测试台已启动，局域网访问：http://<本机IP>:{a.port}")
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        print(f"  本机：http://{s.getsockname()[0]}:{a.port}")
+        s.close()
+    except Exception:
+        pass
+    print("Ctrl+C 停止")
+    serve(host=a.host, port=a.port, debug=a.debug)
+    return 0
 
 
 def cmd_send(a) -> int:
@@ -395,12 +416,22 @@ def build_parser() -> argparse.ArgumentParser:
     add_parse_args(p, with_chat=False)
     p.set_defaults(func=cmd_query)
 
+    p = sub.add_parser("serve", help="启动局域网测试页面")
+    p.add_argument("--host", default="0.0.0.0")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--debug", action="store_true")
+    p.set_defaults(func=cmd_serve)
+
     p = sub.add_parser("monitor", help="常驻监听新消息，写待回复 CSV")
     p.add_argument("--interval", type=int, default=1, help="轮询间隔秒（默认 1）")
     p.add_argument("--window", type=int, default=300, help="每次解析的时间窗口秒（默认 300=5分钟）")
-    p.add_argument("--out", help="输出目录（默认 data/pending_reply）")
+    p.add_argument("--self-name", default="salingo",
+                   help="自己的微信名（判断最后一句是不是我），默认 salingo")
+    p.add_argument("--ttl", type=int, default=600,
+                   help="待回复/回复中超过多少秒淘汰（默认 600=10分钟）")
+    p.add_argument("--out", help="会话列表 CSV（默认 data/pending_reply.csv）")
+    p.add_argument("--state", help="状态文件（默认 data/reply_state.json）")
     p.add_argument("--once", action="store_true", help="只跑一轮（测试）")
-    p.add_argument("--no-backfill", action="store_true", help="不回溯当天历史")
     p.set_defaults(func=cmd_monitor)
 
     p = sub.add_parser("send", help="给联系人/群聊发送文本或文件")

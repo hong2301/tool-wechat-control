@@ -245,37 +245,52 @@ python code/cli.py send --contact 张三 --text "资料发你了" --file "D:/pat
 失败时 `data.steps` 里能看到卡在哪一步。文件发送失败（路径无效/文件不存在）
 返回 `ERR_FILE_SEND_FAILED`，会自动关掉文件选择器。
 
-## 9. `monitor()` — 常驻监听新消息
+## 9. `monitor()` — 常驻监听，维护待回复会话列表
 
-**场景**：后台常驻，维护「当天全部消息」的待回复 CSV。
+**场景**：后台常驻，找出「最近 5 分钟有新消息、且最后一句不是我」的会话。
 
 ```bash
-python code/cli.py monitor                     # 默认：每秒检查，每次看最近 300s
-python code/cli.py monitor --interval 1 --window 600
-python code/cli.py monitor --once              # 只跑一轮（测试）
-python code/cli.py monitor --no-backfill       # 不回溯当天，只从当前开始
+python code/cli.py monitor                       # 每秒检查，窗口 5 分钟
+python code/cli.py monitor --window 600          # 窗口 10 分钟
+python code/cli.py monitor --self-name salingo   # 自己的微信名
+python code/cli.py monitor --ttl 600             # 待回复超 10 分钟淘汰
+python code/cli.py monitor --once                # 只跑一轮
 ```
 
 | 参数 | 说明 |
 |---|---|
-| `interval` | 轮询间隔秒（默认 1，最小 1） |
-| `window` | 每轮解析的时间窗口秒（默认 300 = 5 分钟，最小 10） |
-| `out_dir` | 输出目录（默认 `data/pending_reply`） |
-| `once` | 只跑一轮 |
-| `backfill_today` | 启动时回溯当天 00:00 到现在（默认 True） |
+| `interval` | 轮询间隔秒（默认 1） |
+| `window` | 只看最近多少秒（默认 300 = 5 分钟） |
+| `self_name` | 自己的微信名（默认 `salingo`），用于判断最后一句是不是我 |
+| `pending_ttl` | 待回复/回复中超过多少秒淘汰（默认 600 = 10 分钟） |
+| `out_path` / `state_path` | CSV / 状态文件路径 |
 
-输出目录 `data/pending_reply/`：
+状态机：
 
-- `_index.csv`：当天全部消息，按时间**倒序**（最新在前），列 `time, chat, name, content`
-- `<会话名>.csv`：一个联系人/群一个文件，列 `time, name, content`（时间正序）
+```
+有新消息且最后一句不是我  → pending（待回复）
+最后一句是我              → 移出 pending（不需要回复）
+在 replying              → 不动（AI 正在回）
+pending/replying 超 ttl  → 淘汰
+```
 
-`name` 群聊为发言人，单聊为对方名，自己为 `我`。
+输出：
 
-低开销：每秒只做一次 stat，源库没变就跳过 SQL；解密只重解变化的库。
+- `data/pending_reply.csv`：`chat, last_time, status`（按最后消息时间倒序）
+- `data/reply_state.json`：`pending` / `replying` 完整状态（AI 模块用）
 
-低开销：SQL 按 `create_time` 过滤 + 源库没变不解密 + 不解析媒体 + `msg_id` 去重。
+给 AI 回复模块的接口（`code/func/f_monitor.py`）：
 
-## 10. `backup()` — 解密（一般不需要手动调）
+```python
+from code.func.f_monitor import list_pending, mark_replying, mark_done
+
+for item in list_pending():        # [{chat_id, chat_name, last_time, since}]
+    mark_replying(item["chat_id"])  # 开始回复（移入 replying）
+    ...
+    mark_done(item["chat_id"])      # 回复完成
+```
+
+## 11. `backup()` — 解密（一般不需要手动调）
 
 同一功能的变体：`decrypt_only()` —— 只解密，**不**从微信进程提取密钥。
 

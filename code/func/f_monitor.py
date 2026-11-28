@@ -1,29 +1,27 @@
 # -*- coding: utf-8 -*-
-"""功能函数：常驻监听新消息，按会话维护「当天全部消息」的待回复 CSV。
+"""功能函数：常驻监听，维护「待回复会话列表」（会话状态机）。
 
-输出（一个会话一个文件）：
+规则（按用户口径）：
 
-    data/pending_reply/在五和🏡.csv
-    data/pending_reply/张三.csv
-    ...
+- 只关心**最近 window 秒（默认 300 = 5 分钟）**内的消息，不存历史
+- 待回复列表**只记会话名称 + 最后消息时间**，不存内容（需要时再翻库）
+- 进入条件：窗口内有新消息 **且最后一句不是自己发的**（自己的名字 ``salingo``）
+- 淘汰：会话进入列表超过 ``pending_ttl`` 秒（默认 600 = 10 分钟）自动移除
+- 状态：``idle``（没有新消息）/ ``new``（有新消息但不该我回）/ ``pending``（待回复）/ ``replying``（回复中）
+- 扫描时**先排除 replying**；没有新消息的跳过
 
-    列：time, name, content
-    name：群聊是发言人，单聊是对方显示名，自己发的是「我」
+输出：
 
-低开销：
+    data/pending_reply.csv     chat, last_time, status
+    data/reply_state.json      pending / replying 的完整状态（给 AI 回复模块用）
 
-- 每 ``interval`` 秒跑一轮，每轮只取 ``window`` 秒内的消息（SQL 按 create_time 过滤）
-- 源库没变化时不解密（内置 mtime 检查）
-- 会话显示名只查一次，之后走内存映射
-- 不解析媒体路径
-- 消息按 ``msg_id`` 去重，跨天自动清空重来
-
-    monitor(interval=300, window=300) → 统一结果结构（Ctrl+C 停止）
+    monitor(interval=1, window=300) → 统一结果结构（Ctrl+C 停止）
 """
 
 from __future__ import annotations
 
 import csv
+import json
 import os
 import time
 from datetime import datetime
@@ -34,113 +32,102 @@ from ..common.result import ok
 
 log = get_logger(__name__)
 
-DEFAULT_INTERVAL = 1        # 轮询间隔（秒）——每秒检查一次
-DEFAULT_WINDOW = 300        # 每轮解析的时间窗口（秒）——最近 5 分钟
-CSV_COLUMNS = ["time", "name", "content"]
-INDEX_COLUMNS = ["time", "chat", "name", "content"]
-INDEX_NAME = "_index.csv"      # 按时间倒序的总览（最新在前）
+DEFAULT_INTERVAL = 1        # 轮询间隔（秒）
+DEFAULT_WINDOW = 300        # 只看最近 5 分钟
+DEFAULT_TTL = 600           # 待回复/回复中超过 10 分钟淘汰
+DEFAULT_SELF_NAME = "salingo"
+
+STATUS_IDLE = "idle"
+STATUS_NEW = "new"
+STATUS_PENDING = "pending"
+STATUS_REPLYING = "replying"
+
+CSV_COLUMNS = ["chat", "last_time", "status"]
 
 
 # ---------------------------------------------------------------------------
-def _today_start_ts() -> int:
-    d = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-    return int(d.timestamp())
+def _fmt(ts: int) -> str:
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _date_str(ts: int) -> str:
-    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+def _load_state(path: str) -> dict:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            data.setdefault("pending", {})
+            data.setdefault("replying", {})
+            return data
+    except (OSError, ValueError):
+        pass
+    return {"pending": {}, "replying": {}}
 
 
-def _display_name(msg: dict) -> str:
-    """name 列：群聊发言人 / 单聊对方名 / 自己=我 / 系统=系统。"""
-    side = msg.get("side")
-    if side == "me":
-        return "我"
-    if side == "system":
-        return "系统"
-    if msg.get("is_group"):
-        return msg.get("sender") or "未知"
-    return msg.get("chat_name") or msg.get("chat_id") or ""
+def _save_state(path: str, state: dict) -> None:
+    state["updated_at"] = _fmt(int(time.time()))
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
 
 
-def _safe_name(text: str, fallback: str) -> str:
-    bad = '<>:"/\\|?*'
-    name = "".join("_" if (c in bad or ord(c) < 32) else c for c in str(text or ""))
-    name = name.strip().strip(".")
-    return name[:80] or fallback
-
-
-def _write_csv(rows: list, path: str) -> None:
+def _write_csv(path: str, state: dict) -> None:
+    rows = []
+    for scope in ("pending", "replying"):
+        for meta in state.get(scope, {}).values():
+            rows.append({
+                "chat": meta.get("chat_name", ""),
+                "last_time": meta.get("last_time", ""),
+                "status": scope,
+            })
+    rows.sort(key=lambda r: r["last_time"] or "", reverse=True)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.DictWriter(f, fieldnames=CSV_COLUMNS, extrasaction="ignore")
-        w.writeheader()
-        for m in rows:
-            w.writerow({
-                "time": m.get("time") or "",
-                "name": _display_name(m),
-                "content": (m.get("text") or "").replace("\r", " "),
-            })
-    os.replace(tmp, path)
-
-
-def _write_index(groups: dict, chats: dict, path: str) -> None:
-    """总览：当天全部消息按时间倒序（最新在前），带会话名。"""
-    rows = []
-    for chat_id, items in groups.items():
-        chat_name = chats.get(chat_id) or (items[0].get("chat_name") if items else "") or chat_id
-        for m in items:
-            rows.append({
-                "time": m.get("time") or "",
-                "chat": chat_name,
-                "name": _display_name(m),
-                "content": (m.get("text") or "").replace("\r", " "),
-            })
-    rows.sort(key=lambda r: r["time"] or "", reverse=True)
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8-sig", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=INDEX_COLUMNS, extrasaction="ignore")
         w.writeheader()
         for r in rows:
             w.writerow(r)
     os.replace(tmp, path)
 
 
-def _chat_csv_path(out_dir: str, chat_id: str, chat_name: str, used: dict) -> str:
-    """一个会话一个 CSV；重名时加 chat_id 前 6 位。"""
-    base = _safe_name(chat_name, chat_id[:12])
-    name = base
-    if name in used and used[name] != chat_id:
-        name = f"{base}_{chat_id[:6]}"
-    used[name] = chat_id
-    return os.path.join(out_dir, name + ".csv")
+def _is_self(msg: dict, self_name: str) -> bool:
+    """这条消息是不是我自己发的。"""
+    if msg.get("side") == "me":
+        return True
+    sender = str(msg.get("sender") or "").strip()
+    return bool(self_name) and sender == self_name
 
 
 # ---------------------------------------------------------------------------
 def monitor(interval: int = DEFAULT_INTERVAL,
             window: int = DEFAULT_WINDOW,
-            out_dir: str = None,
+            out_path: str = None,
+            state_path: str = None,
+            self_name: str = DEFAULT_SELF_NAME,
+            pending_ttl: int = DEFAULT_TTL,
             once: bool = False,
-            backfill_today: bool = True,
             stop_after: int = None,
+            stop_event=None,
             on_new=None,
             on_progress=None) -> dict:
-    """常驻监听新消息，按会话写待回复 CSV。
+    """常驻监听，维护待回复会话列表。
 
     Args:
-        interval: 轮询间隔（秒），默认 300
-        window: 每轮解析的时间窗口（秒），默认 300
-        out_dir: 输出目录，默认 ``data/pending_reply``
-        once: 只跑一轮（测试用）
-        backfill_today: 启动时先回溯当天 00:00 到现在的消息（默认 True）
-        stop_after: 跑够多少轮就停（测试用）
-        on_new: 发现新消息时的回调 ``callback(messages)``
+        interval: 轮询间隔（秒），默认 1
+        window: 只看最近多少秒的消息，默认 300
+        out_path: 会话列表 CSV，默认 ``data/pending_reply.csv``
+        state_path: 状态文件，默认 ``data/reply_state.json``
+        self_name: 自己的微信名（用于判断"最后一句是不是我"），默认 salingo
+        pending_ttl: 待回复/回复中超过多少秒淘汰，默认 600
+        once: 只跑一轮（测试）
+        stop_after: 跑够多少轮就停（测试）
+        on_new: 每轮有新待回复会话时的回调 ``callback(list)``
         on_progress: 每轮进度回调 ``callback(info: dict)``
 
     Returns:
-        data = ``{out_dir, files, chats, rounds, total, today}``
+        data = ``{out_path, state_path, rounds, pending, replying, chats}``
     """
     interval = max(1, int(interval))
     window = max(10, int(window))
@@ -161,102 +148,96 @@ def monitor(interval: int = DEFAULT_INTERVAL,
     except Exception:
         pass
 
-    if out_dir is None:
+    if out_path is None or state_path is None:
         from ..common.paths import data_dir
-        out_dir = os.path.join(data_dir(), "pending_reply")
-    os.makedirs(out_dir, exist_ok=True)
+        base = data_dir()
+        out_path = out_path or os.path.join(base, "pending_reply.csv")
+        state_path = state_path or os.path.join(base, "reply_state.json")
 
-    now = int(time.time())
-    day = _date_str(now)
-    day_start = _today_start_ts()
-    cursor = day_start if backfill_today else now - window
-
-    seen = set()
-    groups = {}          # chat_id -> [msg]
+    state = _load_state(state_path)
     rounds = 0
-    total = 0
-    last_new = 0
-    files = []
-
-    log.info("监听启动 interval=%ss window=%ss dir=%s", interval, window, out_dir)
-    log.info("回溯起点: %s（backfill_today=%s）",
-             datetime.fromtimestamp(cursor).strftime("%Y-%m-%d %H:%M:%S"),
-             backfill_today)
-
     last_src_mtime = -1.0
     first = True
+
+    log.info("监听启动 interval=%ss window=%ss ttl=%ss self=%r",
+             interval, window, pending_ttl, self_name)
+    log.info("输出: %s / %s", out_path, state_path)
 
     try:
         while True:
             now = int(time.time())
 
-            today = _date_str(now)
-            if today != day:
-                log.info("跨天 %s -> %s，重置待回复列表", day, today)
-                day = today
-                day_start = _today_start_ts()
-                cursor = max(day_start, cursor)
-                seen.clear()
-                groups.clear()
-
-            # 每秒只做一次 stat：源库没变化就不必扫 SQL
             src_mtime = wx_decrypt._max_mtime(os.path.join(src_db, "message")) if src_db else 0.0
             changed = first or src_mtime != last_src_mtime
+            touched = []
 
-            fresh = []
             if changed:
                 r = wx_source.resolve_default()
                 if r["ok"]:
                     decrypted = r["data"]["decrypted_dir"]
-                # 首轮：回溯当天 00:00 到现在；之后只取增量
-                # `now - window` 是兜底（进程卡住/落后时最多回看 5 分钟）
-                if first and backfill_today:
-                    start = day_start
-                else:
-                    start = max(day_start, cursor - 2, now - window)
-                msgs = wx_message.poll_window(decrypted, start, now,
+
+                msgs = wx_message.poll_window(decrypted, now - window, now,
                                               wxid=wxid, name_map=chats,
                                               resolve_media=False)
-                fresh = [m for m in msgs if m["msg_id"] not in seen]
-                for m in fresh:
-                    seen.add(m["msg_id"])
-                    groups.setdefault(m["chat_id"], []).append(m)
+
+                # 按会话聚合：最后一条消息 + 是否有消息
+                per_chat = {}
+                for m in msgs:
+                    cid = m["chat_id"]
+                    cur = per_chat.get(cid)
+                    if cur is None or (m.get("timestamp") or 0) >= (cur.get("timestamp") or 0):
+                        per_chat[cid] = m
+
+                for cid, last in per_chat.items():
+                    meta = {
+                        "chat_name": last.get("chat_name") or chats.get(cid) or cid,
+                        "last_time": last.get("time") or "",
+                        "last_ts": int(last.get("timestamp") or 0),
+                    }
+                    # 回复中：不动（交给 AI 回复模块）
+                    if cid in state["replying"]:
+                        state["replying"][cid].update(meta)
+                        continue
+                    if _is_self(last, self_name):
+                        # 最后一句是我 —— 不需要回复（从待回复里拿掉）
+                        state["pending"].pop(cid, None)
+                        continue
+                    # 对方最后说话 → 待回复（保留首次进入时间）
+                    old = state["pending"].get(cid) or {}
+                    meta["since"] = old.get("since") or now
+                    state["pending"][cid] = meta
+                    touched.append(meta)
+
                 last_src_mtime = src_mtime
                 first = False
 
-                # 只重写有变化的会话文件
-                dirty = set(m["chat_id"] for m in fresh)
-                used = {}
-                files = []
-                for chat_id in sorted(dirty):
-                    items = groups.get(chat_id) or []
-                    if not items:
-                        continue
-                    items.sort(key=lambda m: (m.get("timestamp") or 0, m.get("id") or 0))
-                    chat_name = chats.get(chat_id) or items[0].get("chat_name") or chat_id
-                    path = _chat_csv_path(out_dir, chat_id, chat_name, used)
-                    _write_csv(items, path)
-                    files.append(path)
+            # 淘汰过期（待回复 + 回复中都按 since 算）
+            expired = []
+            for scope in ("pending", "replying"):
+                for cid, meta in list(state[scope].items()):
+                    since = int(meta.get("since") or 0)
+                    if since and now - since > pending_ttl:
+                        state[scope].pop(cid, None)
+                        expired.append(cid)
 
-                # 总览（按时间倒序）——文件列表里的第一个，最新消息在最上面
-                index_path = os.path.join(out_dir, INDEX_NAME)
-                _write_index(groups, chats, index_path)
-                files.insert(0, index_path)
+            _write_csv(out_path, state)
+            _save_state(state_path, state)
 
-                if fresh and on_new:
-                    try:
-                        on_new(fresh)
-                    except Exception:
-                        log.exception("on_new 回调异常")
+            if touched and on_new:
+                try:
+                    on_new(touched)
+                except Exception:
+                    log.exception("on_new 回调异常")
 
-            last_new = len(fresh)
-            total += last_new
-            cursor = now
             rounds += 1
-            info = {"round": rounds, "new": last_new, "today": len(seen),
-                    "chats": len(groups), "out_dir": out_dir}
-            log.info("第 %d 轮：新消息 %d，当天 %d 条 / %d 个会话",
-                     rounds, last_new, len(seen), len(groups))
+            info = {"round": rounds, "touched": len(touched),
+                    "pending": len(state["pending"]),
+                    "replying": len(state["replying"]),
+                    "expired": len(expired)}
+            if changed:
+                log.info("第 %d 轮：新待回复 %d，pending=%d replying=%d 淘汰=%d",
+                         rounds, len(touched), info["pending"],
+                         info["replying"], len(expired))
             if on_progress:
                 try:
                     on_progress(info)
@@ -265,11 +246,53 @@ def monitor(interval: int = DEFAULT_INTERVAL,
 
             if once or (stop_after and rounds >= stop_after):
                 break
-            time.sleep(interval)
+            if stop_event is not None:
+                if stop_event.wait(interval):
+                    break
+            else:
+                time.sleep(interval)
     except KeyboardInterrupt:
         log.info("监听中断（Ctrl+C）")
 
-    return ok(f"监听结束：{rounds} 轮，累计 {total} 条新消息，"
-              f"当天 {len(seen)} 条 / {len(groups)} 个会话",
-              {"out_dir": out_dir, "files": files, "chats": len(groups),
-               "rounds": rounds, "total": total, "today": len(seen)})
+    return ok(f"监听结束：{rounds} 轮，待回复 {len(state['pending'])}，"
+              f"回复中 {len(state['replying'])}",
+              {"out_path": out_path, "state_path": state_path,
+               "rounds": rounds, "pending": len(state["pending"]),
+               "replying": len(state["replying"]),
+               "chats": {cid: m.get("chat_name") for cid, m in
+                         state["pending"].items()}})
+
+
+# ---------------------------------------------------------------------------
+# 给 AI 回复模块用的状态操作（目前 AI 模块还没接，先把接口留好）
+# ---------------------------------------------------------------------------
+def list_pending(state_path: str = None) -> list:
+    """取待回复会话（AI 回复模块从这里取）。"""
+    from ..common.paths import data_dir
+    state_path = state_path or os.path.join(data_dir(), "reply_state.json")
+    state = _load_state(state_path)
+    return [dict(chat_id=cid, **meta) for cid, meta in state["pending"].items()]
+
+
+def mark_replying(chat_id: str, state_path: str = None) -> bool:
+    """把某个会话从 pending 移到 replying（开始回复）。"""
+    from ..common.paths import data_dir
+    state_path = state_path or os.path.join(data_dir(), "reply_state.json")
+    state = _load_state(state_path)
+    meta = state["pending"].pop(chat_id, None)
+    if not meta:
+        return False
+    meta["since"] = int(time.time())
+    state["replying"][chat_id] = meta
+    _save_state(state_path, state)
+    return True
+
+
+def mark_done(chat_id: str, state_path: str = None) -> bool:
+    """回复完成：从 replying 移除（之后有新消息会重新进 pending）。"""
+    from ..common.paths import data_dir
+    state_path = state_path or os.path.join(data_dir(), "reply_state.json")
+    state = _load_state(state_path)
+    existed = state["replying"].pop(chat_id, None) is not None
+    _save_state(state_path, state)
+    return existed

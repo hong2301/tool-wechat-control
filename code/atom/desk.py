@@ -181,8 +181,9 @@ def windows(desktop: str, only_visible: bool = True) -> List[dict]:
     return out
 
 
-def find_window(desktop: str, title_part: str = "", class_prefix: str = "") -> Optional[int]:
-    for w in windows(desktop):
+def find_window(desktop: str, title_part: str = "", class_prefix: str = "",
+                only_visible: bool = True) -> Optional[int]:
+    for w in windows(desktop, only_visible=only_visible):
         if title_part and title_part not in w["title"]:
             continue
         if class_prefix and not w["class"].startswith(class_prefix):
@@ -192,12 +193,35 @@ def find_window(desktop: str, title_part: str = "", class_prefix: str = "") -> O
 
 
 def find_wechat() -> Tuple[Optional[int], str]:
-    """找微信主窗口：先隐藏桌面，再主桌面。返回 (hwnd, 所在桌面)。"""
-    for desk in (HIDDEN, MAIN):
-        hwnd = find_window(desk, "微信", "Qt")
+    """找微信主窗口：先可见窗口，再隐藏窗口（最小化到托盘也能找到）。"""
+    for desk_name in (HIDDEN, MAIN):
+        hwnd = find_window(desk_name, "微信", "Qt")
         if hwnd:
-            return hwnd, desk
+            return hwnd, desk_name
+    for desk_name in (HIDDEN, MAIN):
+        hwnd = find_window(desk_name, "微信", "Qt", only_visible=False)
+        if hwnd:
+            return hwnd, desk_name
     return None, ""
+
+
+def is_visible(hwnd: int) -> bool:
+    return bool(_user32().IsWindowVisible(hwnd)) if hwnd else False
+
+
+def show(hwnd: int, restore: bool = True) -> bool:
+    """恢复/显示窗口。
+
+    ⚠️ 必须用 SW_RESTORE（会激活窗口）。用 SW_SHOWNOACTIVATE 恢复出来的窗口
+    是可见但未激活状态，Qt 会忽略 WM_CHAR（实测输入全丢）。
+
+    隐藏桌面里的激活不会影响主桌面的焦点。
+    """
+    if not hwnd:
+        return False
+    u = _user32()
+    u.ShowWindow(hwnd, 9)          # SW_RESTORE：恢复 + 激活
+    return u.IsWindowVisible(hwnd)
 
 
 def launch_on(desktop: str, exe: str, args: str = "", cwd: str = None) -> bool:
@@ -219,6 +243,34 @@ def launch_on(desktop: str, exe: str, args: str = "", cwd: str = None) -> bool:
 
 
 # ---------------------------------------------------------------------------
+def embedded_pages(hwnd: int) -> list:
+    """主窗口里嵌入的 web 渲染页（搜一搜等）子窗口句柄。
+
+    微信 4.x 正常聊天界面没有这种子窗口；打开「搜一搜」会新建一个
+    ``Chrome_RenderWidgetHostHWND``，它会盖住聊天区并吃掉键盘消息。
+    """
+    if not hwnd:
+        return []
+    u = _user32()
+    u.EnumChildWindows.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ssize_t]
+    u.GetClassNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+    out = []
+
+    def _cb(ch, _lp):
+        cls = ctypes.create_unicode_buffer(128)
+        u.GetClassNameW(ch, cls, 128)
+        if "Chrome_RenderWidgetHostHWND" in cls.value:
+            out.append(int(ch or 0))
+        return True
+
+    u.EnumChildWindows(hwnd, _ENUM_PROC(_cb), 0)
+    return out
+
+
+def has_embedded_page(hwnd: int) -> bool:
+    return bool(embedded_pages(hwnd))
+
+
 def rect(hwnd: int) -> Optional[dict]:
     r = RECT()
     if not _user32().GetWindowRect(hwnd, ctypes.byref(r)):
@@ -233,6 +285,14 @@ def client_origin(hwnd: int) -> Optional[Tuple[int, int]]:
     if not _user32().ClientToScreen(hwnd, ctypes.byref(p)):
         return None
     return p.x, p.y
+
+
+def point_to_client(hwnd: int, point: dict) -> Tuple[int, int]:
+    """点位（屏幕绝对坐标 dict{x,y}）→ 客户区坐标。转换失败时原样返回。"""
+    if not point:
+        return (0, 0)
+    got = screen_to_client(hwnd, int(point["x"]), int(point["y"]))
+    return got or (int(point["x"]), int(point["y"]))
 
 
 def screen_to_client(hwnd: int, x: int, y: int) -> Optional[Tuple[int, int]]:

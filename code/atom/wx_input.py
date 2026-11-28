@@ -118,12 +118,18 @@ def select_all(hwnd: int) -> bool:
     return ok
 
 
-def clear(hwnd: int, settle: float = 0.08) -> bool:
-    """全选 + Delete。"""
-    ok = select_all(hwnd)
-    time.sleep(settle)
-    ok = press_key(hwnd, VK_DELETE) and ok
-    time.sleep(settle)
+def clear(hwnd: int, count: int = 60, per_key: float = 0.006) -> bool:
+    """清空输入框：连发退格（到头就不再动，安全）。
+
+    ⚠️ **不能用 Ctrl+A**：微信是 Qt，判断 Ctrl 用的是真实键盘状态
+    （`GetKeyState`），窗口消息里的 `WM_KEYDOWN VK_CONTROL` 改不了它，
+    结果 `A` 被当成普通字符打进输入框（实测污染成 "A在五和A..."）。
+    """
+    ok = True
+    for _ in range(max(1, int(count))):
+        key_down(hwnd, VK_BACK)
+        key_up(hwnd, VK_BACK)
+        time.sleep(per_key)
     return ok
 
 
