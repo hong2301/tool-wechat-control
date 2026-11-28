@@ -212,16 +212,18 @@ wx_process.window_info(hwnd)  # 主窗口标题 / 矩形（定位、点击要用
 - 单文件版每次启动都要解包约 2s（onefile 机制），所以日常用目录版
 - 重新打包：`python build_exe.py`（单文件）或 `python build_exe.py onedir`（目录版）
 
-## 常驻服务（三个 exe）
+## 常驻服务（三个 exe，都在 dist/）
 
 ```bash
-wechat_ctrl.exe ...            # 命令级（非常驻）
-wechat_monitor.exe             # 监听（常驻，1 秒一轮）
-wechat_reply.exe               # 自动回复（常驻，只监听待回复列表）
+dist/wechat_ctrl.exe ...       # 命令级（非常驻）
+dist/wechat_monitor.exe        # 监听（常驻，1 秒一轮）
+dist/wechat_reply.exe          # 自动回复（常驻，只监听待回复列表）
 ```
 
-`wechat_reply.exe` 需要系统 node（peer-rpc）+ salingo 在线；规则在
-`reply/rules.json`（白名单 / 群聊概率 / 提到必回 / 敏感词 / 时间 / 频率）。
+- 重新打包：`python code/build_exe.py all`（或 ctrl / monitor / reply 单个）
+- 回复规则在 `~/.wechat_controller/reply.json`（白名单 / 群聊概率 / 提到必回 / 敏感词 / 时间 / 频率 / peer 地址）
+- 微信窗口停哪边：`config.json` 的 `window_side`（`right` 默认 / `left`）
+- `wechat_reply.exe` 需要系统 node（peer-rpc 是 Node 脚本）
 
 ## 时间范围写法
 

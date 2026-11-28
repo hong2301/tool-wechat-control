@@ -23,10 +23,11 @@ from code.common.logs import get_logger
 
 log = get_logger(__name__)
 
-# salingo 的 peer 地址。实际值带一层目录（…\\workspace\\salingo@salingo），
-# 优先环境变量，其次从 mesh 自动探测 @salingo 结尾的地址。
-SALINGO_ADDR = os.environ.get("WECHAT_REPLY_PEER",
-                              r"C:\Users\jiang\workspace\salingo@salingo")
+# 默认按**名字**匹配（@salingo），不写死机器路径：
+# 本机是 C:\Users\jiang\workspace\salingo@salingo，
+# comet 上是 comet-window:C:\Users\86150\workspace\salingo@salingo，
+# 结尾都是 @salingo —— 配 @salingo 就两边都能跑。
+DEFAULT_TARGET = "@salingo"
 PEER_RPC_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "peer_rpc", "peer-rpc.js")
 DEFAULT_TIMEOUT_MS = 150_000
@@ -65,17 +66,81 @@ def list_peers(timeout_s: int = 20) -> list:
             if x.strip() and not x.startswith("{")]
 
 
-def resolve_addr(addr: str = None) -> str:
-    """确认 salingo 地址：显式 > 环境变量 > mesh 自动探测 > 默认值。"""
+class PeerNotFound(RuntimeError):
+    def __init__(self, target: str, peers: list):
+        self.target = target
+        self.peers = peers
+        super().__init__(
+            "mesh 上找不到 peer「" + target + "」。可用地址："
+            + "、".join(peers or ["(空)"]))
+
+
+class PeerAmbiguous(RuntimeError):
+    def __init__(self, target: str, hits: list):
+        self.target = target
+        self.hits = hits
+        super().__init__(
+            "「" + target + "」匹配到 " + str(len(hits))
+            + " 个 peer，请写全地址：" + "、".join(hits))
+
+
+def _match_peer(target: str, peers: list) -> str:
+    """把配置里的目标解析成具体地址。
+
+    - ``@name``：在 peers 里找唯一以它结尾的地址（0 个/多个都报错）
+    - 其他：当成完整地址，必须**在 peers 里**（不在说明地址已失效）
+    """
+    target = str(target or "").strip()
+    if not target:
+        raise PeerNotFound(target, peers)
+    if target.startswith("@"):
+        hits = [p for p in peers if p.endswith(target)]
+        if len(hits) == 1:
+            return hits[0]
+        if not hits:
+            raise PeerNotFound(target, peers)
+        raise PeerAmbiguous(target, hits)
+    if target in peers:
+        return target
+    raise PeerNotFound(target, peers)
+
+
+def target_of(addr: str = None) -> str:
+    """要连接的目标（原样，可能还是 @name）：显式 > 环境变量 > 配置 > 默认。"""
     if addr:
         return addr
     env = os.environ.get("WECHAT_REPLY_PEER")
     if env:
         return env
-    for p in list_peers():
-        if p.endswith("@salingo"):
-            return p
-    return SALINGO_ADDR
+    try:
+        from code.common.config import load_reply_config
+        cfg = load_reply_config()
+        if cfg.get("peer"):
+            return cfg["peer"]
+        self_name = cfg.get("self_name") or "salingo"
+        return "@" + self_name
+    except Exception:
+        return DEFAULT_TARGET
+
+
+def resolve_addr(addr: str = None) -> str:
+    """解析成**具体地址**（会查 mesh 校验，失败抛 PeerNotFound/PeerAmbiguous）。"""
+    return _match_peer(target_of(addr), list_peers())
+
+
+def check_peer(addr: str = None) -> dict:
+    """启动自检：目标在不在 mesh 上。
+
+    Returns: ``{"ok": bool, "target", "addr", "peers", "error"}``
+    """
+    target = target_of(addr)
+    peers = list_peers()
+    try:
+        return {"ok": True, "target": target, "addr": _match_peer(target, peers),
+                "peers": peers}
+    except (PeerNotFound, PeerAmbiguous) as e:
+        return {"ok": False, "target": target, "peers": peers,
+                "error": str(e)}
 
 
 def ask(text: str,

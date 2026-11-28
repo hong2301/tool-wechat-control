@@ -30,21 +30,23 @@ DEFAULT_RULES_PATH = None  # None = 同目录 rules.json
 
 
 def rules_path() -> str:
-    import os
-    return DEFAULT_RULES_PATH or os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                              "rules.json")
+    """规则文件：个人目录 ``~/.wechat_controller/reply.json``。"""
+    from code.common.config import reply_config_path
+    return DEFAULT_RULES_PATH or reply_config_path()
 
 
 def load_rules(path: str = None) -> dict:
-    """读规则文件；读不到返回一份安全默认（全部跳过）。"""
-    path = path or rules_path()
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError) as e:
-        log.warning("读取规则失败 %s: %s", path, e)
-        return {"enabled": False}
+    """读规则：显式 path（测试用）> 个人配置 reply.json。"""
+    if path:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError) as e:
+            log.warning("读取规则失败 %s: %s", path, e)
+            return {"enabled": False}
+    from code.common.config import load_reply_config
+    return load_reply_config()
 
 
 def _last_msg(messages: list) -> Optional[dict]:
@@ -57,6 +59,19 @@ def _is_self(msg: dict, self_name: str) -> bool:
     if msg.get("side") == "me":
         return True
     return bool(self_name) and str(msg.get("sender") or "").strip() == self_name
+
+
+def _in_list(chat_id: str, name: str, items: list) -> bool:
+    """白名单匹配：chat_id 精确；显示名允许包含关系（卷心菜 ↔ 卷心菜🥬）。"""
+    for x in items or []:
+        x = str(x or "").strip()
+        if not x:
+            continue
+        if chat_id and x == chat_id:
+            return True
+        if name and (x == name or x in name or name in x):
+            return True
+    return False
 
 
 def _mentions_me(msg: dict, self_name: str) -> bool:
@@ -98,20 +113,19 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
     last = _last_msg(messages)
 
     # 白名单：私聊列 dm、群聊列 groups（chat_id 或显示名匹配）
-    wl = rules.get("whitelist") or {}
     if is_group:
-        groups = wl.get("groups") or []
-        if not groups or (chat_id not in groups and name not in groups):
+        groups = rules.get("groups") or []
+        if not groups or not _in_list(chat_id, name, groups):
             return _no("群聊不在白名单")
-        if wl.get("reply_when_mentioned", True) and _mentions_me(last, self_name):
+        if rules.get("reply_when_mentioned", True) and _mentions_me(last, self_name):
             pass                      # 提到我 → 必回
         else:
-            prob = float(wl.get("group_reply_probability", 0) or 0)
+            prob = float(rules.get("group_reply_probability", 0) or 0)
             if prob <= 0 or random.random() >= prob:
                 return _no(f"群聊概率未命中（{prob:.0%}）")
     else:
-        dm = wl.get("dm") or []
-        if not dm or (chat_id not in dm and name not in dm):
+        dm = rules.get("dm") or []
+        if not dm or not _in_list(chat_id, name, dm):
             return _no("私聊不在白名单")
 
     # 最后一句是不是自己

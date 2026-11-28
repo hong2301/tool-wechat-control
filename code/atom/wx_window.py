@@ -211,13 +211,14 @@ def init_window() -> dict:
         if not closed_page:
             log.warning("搜一搜没清理干净，后续输入可能失效")
 
-    # 3. 移到主屏右半屏（保持原位置不变时跳过）
+    # 3. 移到主屏的指定半边（window_side: right / left，默认 right）
     work = _primary_work_area()
     if not work:
         return fail(EC.ERR_INTERNAL, "读取主屏工作区失败")
+    side = str(config.load_config().get("window_side") or "right").lower()
     half = work["width"] // 2
-    x, y = work["left"] + half, work["top"]
-    w, h = half, work["height"]
+    x = work["left"] if side == "left" else work["left"] + half
+    y, w, h = work["top"], half, work["height"]
 
     moved = False
     r = win["rect"]
@@ -234,8 +235,9 @@ def init_window() -> dict:
         "rect": rect,
         "client_origin": desk.client_origin(hwnd),
         "moved": moved,
+        "side": side,
         "closed_embedded_page": closed_page,
         "windows": wins,
     }
-    return ok(f"微信窗口就绪（{desktop_name}，右半屏 {rect['width']}x{rect['height']}）",
-              data)
+    return ok(f"微信窗口就绪（{desktop_name}，{side} 半屏 "
+              f"{rect['width']}x{rect['height']}）", data)

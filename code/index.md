@@ -21,6 +21,9 @@ vendor/src       上游解析引擎的精简副本（解密、zstd、消息解�
 | `code/atom/` | 单一动作：检测进程、取密钥、解密、读某张表… |
 | `code/func/` | 场景：状态总览、会话列表、解析导出、备份解密 |
 | `code/cli.py` | 只做参数映射与打印，不写业务逻辑 |
+| `code/build_exe.py` | 打包三个 exe 到 `dist/` |
+| `code/entry_monitor.py` / `code/entry_reply.py` | 常驻服务入口 |
+| `code/reply/` | AI 自动回复模块（peer-rpc 二次开发） |
 | `code/vendor/src/` | 上游依赖的精简副本：`engine/` + `backup/` + `key_scan.py` + `chat_list.py`。**当第三方库用，不在里面改业务代码**；需要新能力时从上游仓库重新抽（见 `vendor/index.md`） |
 
 ## 规范

@@ -38,11 +38,14 @@ DEFAULT_CONFIG = {
     "resolve_media": True,
     # 非空时所有 CLI 输出都用这个账号的 wxid
     "default_wxid": None,
+    # 微信窗口初始化停在哪：right（默认）/ left（主屏左右半屏）
+    "window_side": "right",
 }
 
 _CONFIG_FILE = "config.json"
 _KEYS_FILE = "keys.json"
 _POINTS_FILE = "points.json"
+_REPLY_FILE = "reply.json"
 
 
 # ---------------------------------------------------------------------------
@@ -74,6 +77,10 @@ def keys_path() -> str:
 
 def points_path() -> str:
     return os.path.join(config_dir(), _POINTS_FILE)
+
+
+def reply_config_path() -> str:
+    return os.path.join(config_dir(), _REPLY_FILE)
 
 
 # ---------------------------------------------------------------------------
@@ -211,6 +218,83 @@ def get_point(name: str) -> Optional[dict]:
     if isinstance(p, dict) and "x" in p and "y" in p:
         return p
     return None
+
+
+# ---------------------------------------------------------------------------
+# 回复模块配置（个人目录 reply.json）
+# ---------------------------------------------------------------------------
+REPLY_DEFAULTS = {
+    "enabled": True,
+    "self_name": "salingo",
+    # 要连的 AI peer：@salingo = 按名字匹配（跨机通用）；
+    # 也可写完整地址（<pc>:<cwd>@<name>）
+    "peer": "@salingo",
+    # 白名单：私聊必回 / 群聊提到必回、否则按概率
+    "dm": [],
+    "groups": [],
+    "group_reply_probability": 0.33,
+    "reply_when_mentioned": True,
+    "max_age_minutes": 10,
+    "skip_keywords": [
+        "公众号", "服务号", "订阅号", "系统通知", "微信团队", "文件传输助手",
+        "微信支付", "腾讯", "通知",
+    ],
+    "skip_chat_ids": [],
+    "sensitive": {
+        "enabled": True,
+        "keywords": ["转账", "红包", "银行卡", "密码", "身份证", "验证码",
+                     "地址", "电话", "汇款", "借条"],
+        "action": "log_only",
+    },
+    "max_replies_per_hour": 5,
+    "reply_if_last_is_me": False,
+    "reply_settle_seconds": 12,
+}
+
+
+def load_reply_config() -> dict:
+    """读回复配置；首次从项目里的 reply/rules.json 迁移一份到个人目录。"""
+    cfg = dict(REPLY_DEFAULTS)
+    cfg["sensitive"] = dict(REPLY_DEFAULTS["sensitive"])
+    p = reply_config_path()
+    if os.path.isfile(p):
+        data = _load_json(p, {}) or {}
+        cfg.update(data)
+        return cfg
+
+    # 首次：把项目里的 reply/rules.json 迁移过来（旧结构 whitelist.* 展平）
+    legacy = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))), "reply", "rules.json")
+    data = _load_json(legacy, None)
+    if isinstance(data, dict):
+        wl = data.get("whitelist") or {}
+        if isinstance(wl, dict):
+            if wl.get("dm"):
+                cfg["dm"] = list(wl["dm"])
+            if wl.get("groups"):
+                cfg["groups"] = list(wl["groups"])
+            if "group_reply_probability" in wl:
+                cfg["group_reply_probability"] = wl["group_reply_probability"]
+            if "reply_when_mentioned" in wl:
+                cfg["reply_when_mentioned"] = wl["reply_when_mentioned"]
+        for k in ("enabled", "self_name", "max_age_minutes", "skip_keywords",
+                  "skip_chat_ids", "sensitive", "max_replies_per_hour",
+                  "reply_if_last_is_me", "reply_settle_seconds", "peer"):
+            if k in data:
+                cfg[k] = data[k]
+    _save_json(p, cfg)
+    return cfg
+
+
+def save_reply_config(cfg: dict) -> dict:
+    merged = load_reply_config()
+    merged.update(cfg or {})
+    _save_json(reply_config_path(), merged)
+    return merged
+
+
+def update_reply_config(**kwargs) -> dict:
+    return save_reply_config(kwargs)
 
 
 def _now() -> str:

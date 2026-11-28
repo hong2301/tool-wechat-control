@@ -9,12 +9,12 @@
     # 可选模式（默认 onefile）：onedir 启动更快
     python build_exe.py ctrl onedir
 
-产物：项目根目录（onefile）或项目根/<name>_dir/（onedir）。
+产物：``dist/``（onefile）或 ``dist/<name>_dir/``（onedir）。
 
 打包约定：
     - code/ + code/vendor/src（解析引擎）随 exe 走
     - 命令级/监听 exe **不含** reply 和 web（Flask）
-    - 回复 exe 额外带 reply/peer_rpc（Node 脚本，运行时需要系统 node）
+    - 回复 exe 额外带 code/reply/peer_rpc（Node 脚本，运行时需要系统 node）
     - 配置/密钥/点位仍在 ~/.wechat_controller/（不进 exe）
 """
 
@@ -24,10 +24,12 @@ import os
 import shutil
 import sys
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+# code/build_exe.py → code/ → 项目根
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CODE = os.path.join(ROOT, "code")
 VENDOR = os.path.join(CODE, "vendor", "src")
 BUILD = os.path.join(ROOT, "build")
+DIST = os.path.join(ROOT, "dist")
 
 TARGETS = {
     "ctrl": {
@@ -43,9 +45,10 @@ TARGETS = {
         "excludes": ["code.web", "code.web.server", "reply", "reply.service"],
     },
     "reply": {
-        "entry": os.path.join(ROOT, "entry_reply.py"),
+        "entry": os.path.join(CODE, "entry_reply.py"),
         "name": "wechat_reply",
-        "data": [os.path.join(ROOT, "reply", "peer_rpc")],
+        "data": [os.path.join(CODE, "reply", "peer_rpc"),
+                 os.path.join(CODE, "reply", "rules.json")],
         "excludes": ["code.web", "code.web.server"],
     },
 }
@@ -98,7 +101,7 @@ def build(target: str = "ctrl", mode: str = "onefile") -> int:
         "--hidden-import", "keystone",
     ]
     for d in cfg["data"]:
-        if os.path.isdir(d):
+        if os.path.exists(d):
             args += ["--add-data", f"{d}{os.pathsep}{os.path.relpath(d, ROOT)}"]
     for m in cfg["excludes"]:
         args += ["--exclude-module", m]
@@ -108,7 +111,8 @@ def build(target: str = "ctrl", mode: str = "onefile") -> int:
 
     if onefile:
         exe = os.path.join(BUILD, "dist", target, f"{name}.exe")
-        dst = os.path.join(ROOT, f"{name}.exe")
+        os.makedirs(DIST, exist_ok=True)
+        dst = os.path.join(DIST, f"{name}.exe")
         if not os.path.isfile(exe):
             print(f"打包失败，未生成: {exe}")
             return 1
@@ -117,7 +121,8 @@ def build(target: str = "ctrl", mode: str = "onefile") -> int:
         return 0
 
     src_dir = os.path.join(BUILD, "dist", target, name)
-    dst_dir = os.path.join(ROOT, f"{name}_dir")
+    os.makedirs(DIST, exist_ok=True)
+    dst_dir = os.path.join(DIST, f"{name}_dir")
     if not os.path.isdir(src_dir):
         print(f"打包失败，未生成目录: {src_dir}")
         return 1

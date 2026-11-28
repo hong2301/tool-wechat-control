@@ -31,7 +31,7 @@ reply_once(max_chats=3, timeout_ms=60000)   # 限流
 python -c "from reply.service import reply_once; print(reply_once(dry_run=True))"
 ```
 
-## 规则（`rules.json`）
+## 规则（`~/.wechat_controller/reply.json`）
 
 | 规则 | 默认 | 说明 |
 |---|---|---|
