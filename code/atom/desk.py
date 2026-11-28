@@ -19,6 +19,7 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import time
 from typing import List, Optional, Tuple
 
 from ..common.logs import get_logger
@@ -203,6 +204,44 @@ def find_wechat() -> Tuple[Optional[int], str]:
         if hwnd:
             return hwnd, desk_name
     return None, ""
+
+
+def desktop_of(hwnd: int) -> str:
+    """窗口所在的桌面名（HIDDEN / MAIN / 空串）。"""
+    if not hwnd:
+        return ""
+    for name in (HIDDEN, MAIN):
+        for w in windows(name, only_visible=False):
+            if w["hwnd"] == hwnd:
+                return name
+    return ""
+
+
+def current_desktop() -> str:
+    u = _user32()
+    u.GetForegroundWindow.restype = ctypes.c_void_p
+    return desktop_of(int(u.GetForegroundWindow() or 0)) or MAIN
+
+
+def activate(hwnd: int, settle: float = 0.25) -> bool:
+    """确保窗口是它所在桌面的前台窗口（跨桌面时临时切过去再切回）。"""
+    target = desktop_of(hwnd)
+    if not target:
+        return False
+    u = _user32()
+    u.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+    u.SetForegroundWindow.restype = ctypes.c_bool
+    u.BringWindowToTop.argtypes = [ctypes.c_void_p]
+
+    cur = current_desktop()
+    if cur == target:
+        return bool(u.SetForegroundWindow(hwnd))
+    switch(target)
+    time.sleep(settle)
+    ok = bool(u.SetForegroundWindow(hwnd))
+    time.sleep(0.12)
+    switch(cur)
+    return ok
 
 
 def is_visible(hwnd: int) -> bool:

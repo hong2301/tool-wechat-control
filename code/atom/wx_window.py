@@ -136,6 +136,10 @@ def _search_windows(desktop: str, main_hwnd: int) -> list:
     return out
 
 
+# 进程内是否已经激活过一次（新进程第一轮操作时需要，之后窗口保持激活）
+_ACTIVATED = False
+
+
 def _wechat_windows(desktop: str) -> list:
     """某个桌面上属于微信进程的可见顶层窗口。"""
     pids = set(wx_process.pids())
@@ -173,8 +177,18 @@ def init_window() -> dict:
     others = _search_windows(desktop_name, hwnd)
     if embedded or others:
         log.info("检测到搜一搜（内嵌=%s 独立=%d），清理", bool(embedded), len(others))
-        close_search_page(hwnd, desktop_name)
+        closed_page = bool(close_search_page(hwnd, desktop_name))
         time.sleep(0.2)
+
+    # 新进程第一次操作 / 窗口异常时才激活（切桌面会让屏幕闪一下）。
+    # 之后窗口一直保持激活，不再切桌面。
+    global _ACTIVATED
+    if not _ACTIVATED or not desk.is_visible(hwnd) or closed_page:
+        log.info("首次/异常：恢复并激活窗口")
+        desk.show(hwnd, restore=True)
+        desk.activate(hwnd)
+        _ACTIVATED = True
+        time.sleep(0.15)
 
     wins = _wechat_windows(desktop_name)
     if len(wins) != 1:
