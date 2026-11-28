@@ -80,6 +80,48 @@ def _delayed_done(chat_id: str, delay: float, last_ts: int = 0) -> None:
         log.exception("mark_done 失败 %s", chat_id)
 
 
+def _cached_reply(chat_id: str, last_ts: int) -> str:
+    """重试时复用上次生成的回复。
+
+    发送失败多半是点位/窗口这种**确定性错误**，重新问 AI 只会白烧 token，
+    而且用户看到的就是同一句话。
+    """
+    st = _read_state()
+    item = (st.get("reply_cache") or {}).get(chat_id) or {}
+    if int(item.get("last_ts") or 0) == int(last_ts or 0):
+        return str(item.get("text") or "")
+    return ""
+
+
+def _save_reply_cache(chat_id: str, last_ts: int, text: str) -> None:
+    st = _read_state()
+    cache = st.setdefault("reply_cache", {})
+    cache[chat_id] = {"last_ts": int(last_ts or 0), "text": text}
+    if len(cache) > 200:
+        for k in list(cache)[:len(cache) - 200]:
+            cache.pop(k, None)
+    _write_state(st)
+
+
+def _clear_reply_cache(chat_id: str) -> None:
+    st = _read_state()
+    cache = st.get("reply_cache") or {}
+    if chat_id in cache:
+        cache.pop(chat_id, None)
+        _write_state(st)
+
+
+def _mark_failed(chat_id: str, chat_name: str, last_ts: int, error: str) -> None:
+    """放弃的回复留痕到 reply_handled.json 的 failed 列表（日志之外可查）。"""
+    st = _read_state()
+    fails = list(st.get("failed") or [])
+    fails.append({"chat_id": chat_id, "chat_name": chat_name,
+                  "last_ts": int(last_ts or 0), "error": str(error)[:300],
+                  "at": time.strftime("%Y-%m-%d %H:%M:%S")})
+    st["failed"] = fails[-100:]
+    _write_state(st)
+
+
 def _retry_info(chat_id: str) -> dict:
     st = _read_state()
     return dict((st.get("retry") or {}).get(chat_id) or {})
@@ -287,25 +329,32 @@ def reply_once(dry_run: bool = False,
         mark_replying(chat_id)
         sent_ok = False
         try:
-            prompt = _build_prompt(chat_name, is_group, messages)
-            ctx = _context(chat_name, is_group, messages)
-            log.info("问 %s：%s", client._peer_name(peer_addr), chat_name)
-            ans = client.ask(prompt, context=ctx, addr=peer_addr,
-                             timeout_ms=timeout_ms)
-            if not ans["ok"]:
-                log.warning("%s 没回 %s：%s", client._peer_name(peer_addr), chat_name,
-                            ans.get("status") or ans.get("error"))
-                handled.append({"chat_id": chat_id, "chat_name": chat_name,
-                                "ok": False, "status": ans.get("status"),
-                                "error": ans.get("error")})
-                continue
+            # 上次生成过、只是没发出去 → 直接复用，不再问 AI
+            reply_text = _cached_reply(chat_id, last_ts)
+            if reply_text:
+                log.info("复用上次生成的回复 %s（%d 字，不再问 AI）",
+                         chat_name, len(reply_text))
+            else:
+                prompt = _build_prompt(chat_name, is_group, messages)
+                ctx = _context(chat_name, is_group, messages)
+                log.info("问 %s：%s", client._peer_name(peer_addr), chat_name)
+                ans = client.ask(prompt, context=ctx, addr=peer_addr,
+                                 timeout_ms=timeout_ms)
+                if not ans["ok"]:
+                    log.warning("%s 没回 %s：%s", client._peer_name(peer_addr),
+                                chat_name, ans.get("status") or ans.get("error"))
+                    handled.append({"chat_id": chat_id, "chat_name": chat_name,
+                                    "ok": False, "status": ans.get("status"),
+                                    "error": ans.get("error")})
+                    continue
 
-            reply_text = (ans.get("text") or "").strip()
-            if not reply_text:
-                handled.append({"chat_id": chat_id, "chat_name": chat_name,
-                                "ok": False, "status": "empty_reply",
-                                "error": f"{client._peer_name(peer_addr)} 回了空内容"})
-                continue
+                reply_text = (ans.get("text") or "").strip()
+                if not reply_text:
+                    handled.append({"chat_id": chat_id, "chat_name": chat_name,
+                                    "ok": False, "status": "empty_reply",
+                                    "error": f"{client._peer_name(peer_addr)} 回了空内容"})
+                    continue
+                _save_reply_cache(chat_id, last_ts, reply_text)
 
             if dry_run:
                 sent_ok = True          # dry-run 不算失败，别进重试
@@ -335,16 +384,20 @@ def reply_once(dry_run: bool = False,
                 # _already_handled 永久跳过（发送失败也推进 = 静默丢消息）。
                 _mark_handled(chat_id, last_ts)
                 _clear_retry(chat_id)
+                _clear_reply_cache(chat_id)
                 threading.Thread(target=_delayed_done,
                                  args=(chat_id, settle, last_ts), daemon=True).start()
             else:
                 n = _bump_retry(chat_id)
                 if n >= MAX_SEND_RETRIES:
-                    # 连续失败到达上限：放弃重试，但要留痕（不能静默丢）
-                    log.warning("放弃 %s：连续 %d 次发送失败，这条消息不再重试",
-                                chat_name, n)
+                    # 连续失败到达上限：放弃重试，但要留痕（日志 + failed 列表）
+                    _mark_failed(chat_id, chat_name, last_ts, "连续发送失败")
+                    log.warning("放弃 %s：连续 %d 次发送失败，这条消息不再重试"
+                                "（已记入 reply_handled.json 的 failed）", chat_name, n)
                     _mark_handled(chat_id, last_ts)
                     mark_done(chat_id, last_ts=last_ts)
+                    _clear_reply_cache(chat_id)
+                    _clear_retry(chat_id)
                 else:
                     log.warning("发送失败 %s（第 %d/%d 次），%d 秒后重试",
                                 chat_name, n, MAX_SEND_RETRIES, RETRY_DELAY_SEC)
