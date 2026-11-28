@@ -138,6 +138,9 @@ def send_file(path: str, hwnd: int = None, wait: float = 1.2,
     desktop_name = desk.HIDDEN if desk.find_window(desk.HIDDEN, "微信", "Qt") else desk.MAIN
     before = {w["hwnd"] for w in desk.windows(desktop_name)}
 
+    if not desk.point_in_window(h, pt):
+        return fail(EC.ERR_NO_POINT,
+                    f"点位 send_file_button {pt} 不在微信窗口内（窗口/分辨率变了？）")
     cx, cy = desk.point_to_client(h, pt)
     log.info("发送文件 %s（文件按钮屏幕 %s,%s -> 客户区 %s,%s）",
              abs_path, pt["x"], pt["y"], cx, cy)

@@ -327,11 +327,37 @@ def client_origin(hwnd: int) -> Optional[Tuple[int, int]]:
 
 
 def point_to_client(hwnd: int, point: dict) -> Tuple[int, int]:
-    """点位（屏幕绝对坐标 dict{x,y}）→ 客户区坐标。转换失败时原样返回。"""
+    """点位（屏幕绝对坐标 dict{x,y}）→ 客户区坐标。
+
+    点位不在窗口内时**不点击**由调用方用 :func:`point_in_window` 判断；
+    这里把输入/输出都记到 debug 日志，方便排查「点了没反应」。
+    """
     if not point:
         return (0, 0)
-    got = screen_to_client(hwnd, int(point["x"]), int(point["y"]))
-    return got or (int(point["x"]), int(point["y"]))
+    sx, sy = int(point["x"]), int(point["y"])
+    got = screen_to_client(hwnd, sx, sy)
+    log.debug("point_to_client 屏幕(%s,%s) -> 客户区(%s) 在窗口内=%s",
+              sx, sy, got, point_in_window(hwnd, point))
+    return got or (sx, sy)
+
+
+def point_in_window(hwnd: int, point: dict) -> bool:
+    """点位（屏幕绝对坐标）是否落在窗口矩形内。
+
+    窗口外坐标交给 ``ScreenToClient`` 也"能算"出结果（可能是负数、可能
+    比屏幕还大），但那个值没有意义 —— 点了也不会落在控件上。所以点击前
+    先判断，不在就不点。
+    """
+    if not point:
+        return False
+    r = rect(hwnd)
+    if not r:
+        return False
+    try:
+        x, y = int(point["x"]), int(point["y"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (r["left"] <= x < r["right"]) and (r["top"] <= y < r["bottom"])
 
 
 def screen_to_client(hwnd: int, x: int, y: int) -> Optional[Tuple[int, int]]:

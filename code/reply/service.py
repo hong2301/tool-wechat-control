@@ -253,11 +253,11 @@ def reply_once(dry_run: bool = False,
         try:
             prompt = _build_prompt(chat_name, is_group, messages)
             ctx = _context(chat_name, is_group, messages)
-            log.info("问 salingo：%s", chat_name)
+            log.info("问 %s：%s", client._peer_name(peer_addr), chat_name)
             ans = client.ask(prompt, context=ctx, addr=peer_addr,
                              timeout_ms=timeout_ms)
             if not ans["ok"]:
-                log.warning("salingo 没回 %s：%s", chat_name,
+                log.warning("%s 没回 %s：%s", client._peer_name(peer_addr), chat_name,
                             ans.get("status") or ans.get("error"))
                 handled.append({"chat_id": chat_id, "chat_name": chat_name,
                                 "ok": False, "status": ans.get("status"),
@@ -268,7 +268,7 @@ def reply_once(dry_run: bool = False,
             if not reply_text:
                 handled.append({"chat_id": chat_id, "chat_name": chat_name,
                                 "ok": False, "status": "empty_reply",
-                                "error": "salingo 回了空内容"})
+                                "error": f"{client._peer_name(peer_addr)} 回了空内容"})
                 continue
 
             if dry_run:

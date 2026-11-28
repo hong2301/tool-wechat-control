@@ -52,10 +52,16 @@ def load_chat(name: str, hwnd: int = None, wait: float = 0.9) -> dict:
                     "缺少点位 chat_search（微信搜索框）")
 
     if pt0:
-        cx, cy = desk.point_to_client(h, pt0)
-        wx_input.click(h, cx, cy)
-        time.sleep(0.2)
+        if desk.point_in_window(h, pt0):
+            cx, cy = desk.point_to_client(h, pt0)
+            wx_input.click(h, cx, cy)
+            time.sleep(0.2)
+        else:
+            log.warning("点位 chat_icon %s 不在窗口内，跳过", pt0)
 
+    if not desk.point_in_window(h, pt1):
+        return fail(EC.ERR_NO_POINT,
+                    f"点位 chat_search {pt1} 不在微信窗口内（窗口/分辨率变了？）")
     cx, cy = desk.point_to_client(h, pt1)
     wx_input.click(h, cx, cy)
     time.sleep(0.25)

@@ -43,6 +43,17 @@ def _run(cmd, **kw):
     return subprocess.run(cmd, **kw)
 
 
+def _peer_name(addr: str = None) -> str:
+    """地址 → 名字（``<路径>@dobadoo`` → ``dobadoo``），日志用，别写死。"""
+    try:
+        a = str(addr or target_of()).strip()
+    except Exception:
+        a = str(addr or "")
+    if "@" in a:
+        return a.rsplit("@", 1)[-1] or a
+    return a or "AI"
+
+
 def available() -> bool:
     """node 和 peer-rpc.js 是否就绪。"""
     if not os.path.isfile(PEER_RPC_JS):
@@ -232,7 +243,7 @@ def ask(text: str,
     else:
         reply_text = str(reply_body or "")
 
-    log.info("salingo 回复 %d 字（%.1fs）", len(reply_text),
+    log.info("%s 回复 %d 字（%.1fs）", _peer_name(addr), len(reply_text),
              (payload.get("elapsed_ms") or 0) / 1000)
     return {"ok": True, "status": "ok", "text": reply_text,
             "elapsed_ms": payload.get("elapsed_ms"),
