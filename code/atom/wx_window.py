@@ -180,14 +180,11 @@ def init_window() -> dict:
         closed_page = bool(close_search_page(hwnd, desktop_name))
         time.sleep(0.2)
 
-    # 新进程第一次操作 / 窗口异常时才激活（切桌面会让屏幕闪一下）。
-    # 之后窗口一直保持激活，不再切桌面。
-    global _ACTIVATED
-    if not _ACTIVATED or not desk.is_visible(hwnd) or closed_page:
-        log.info("首次/异常：恢复并激活窗口")
+    # 只做「恢复显示」，**不切桌面**（切桌面会让屏幕闪一下，用户不需要）。
+    # 窗口的激活状态是全局的：只要之前激活过（微信启动/手动点过）就一直有效。
+    if not desk.is_visible(hwnd):
+        log.info("窗口不可见，恢复显示")
         desk.show(hwnd, restore=True)
-        desk.activate(hwnd)
-        _ACTIVATED = True
         time.sleep(0.15)
 
     wins = _wechat_windows(desktop_name)

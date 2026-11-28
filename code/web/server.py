@@ -42,8 +42,13 @@ PAGE = """<!doctype html>
   .pill { font-size:12px; padding:2px 8px; border-radius:999px; background:#2a2f38; }
   .pill.ok { background:#1f5135; color:#9be3b4; }
   .pill.bad { background:#5a2328; color:#f2a7ad; }
-  main { max-width:980px; margin:0 auto; padding:14px; display:grid; gap:12px;
-         grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); }
+  main { max-width:1100px; margin:0 auto; padding:14px; display:flex;
+         flex-direction:column; gap:18px; }
+  .module { display:flex; flex-direction:column; gap:10px; }
+  .module h3 { margin:0; font-size:13px; font-weight:600; color:#7f8b9c;
+               letter-spacing:.3px; }
+  .cards { display:grid; gap:12px;
+           grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); }
   .card { background:#1b1e24; border:1px solid #2a2f38; border-radius:10px; padding:12px; }
   .card h2 { font-size:13px; margin:0 0 8px; color:#9aa4b2; }
   label { display:block; font-size:12px; color:#8b95a3; margin:6px 0 3px; }
@@ -72,66 +77,92 @@ PAGE = """<!doctype html>
   <span class="muted" id="stDetail"></span>
 </header>
 <main>
-  <section class="card">
-    <h2>发送</h2>
-    <label>联系人</label>
-    <input id="contact" value="文件传输助手">
-    <label>文本</label>
-    <input id="text" value="测试消息">
-    <div class="row" style="margin-top:8px">
-      <button onclick="api('POST','/api/send_test',{contact:$('contact').value,text:$('text').value}).then(show)">发送测试消息</button>
-      <button class="ghost" onclick="api('POST','/api/init',{}).then(show)">窗口初始化</button>
+  <section class="module">
+    <h3>模块 1 · 发送（功能函数 + 原子函数）</h3>
+    <div class="row" style="margin-bottom:2px">
+      <button class="ghost" onclick="api('POST','/api/activate',{}).then(show)">强制激活窗口（闪一下）</button>
+      <span class="muted" style="flex:2">当输入/点击没反应时点它；正常情况不需要</span>
+    </div>
+    <div class="cards">
+      <section class="card">
+        <h2>功能函数（按联系人，自动走完整流程）</h2>
+        <label>联系人</label>
+        <input id="contact" value="泰运长临">
+        <label>文本</label>
+        <input id="text" value="测试消息">
+        <label>文件路径</label>
+        <input id="file" value="D:\\Desktop\\wx_test.txt">
+        <div class="row" style="margin-top:8px">
+          <button onclick="api('POST','/api/send',{contact:$('contact').value,text:$('text').value}).then(show)">发送文本</button>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <button onclick="api('POST','/api/send',{contact:$('contact').value,file_path:$('file').value}).then(show)">发送文件</button>
+          <button class="ghost" onclick="api('POST','/api/send',{contact:$('contact').value,text:$('text').value,file_path:$('file').value}).then(show)">文本+文件</button>
+        </div>
+        <div class="muted" style="margin-top:6px">内部顺序：窗口初始化 → 加载聊天 → 发送</div>
+      </section>
+
+      <section class="card">
+        <h2>原子函数（单独调用，不自动初始化）</h2>
+        <div class="row"><button onclick="atom('window_init')">窗口初始化</button></div>
+        <label>联系人（加载聊天用）</label>
+        <input id="aContact" value="泰运长临">
+        <div class="row" style="margin-top:6px">
+          <button onclick="atom('load_chat')">加载聊天</button>
+        </div>
+        <label>回复文本</label>
+        <input id="aText" value="测试">
+        <div class="row" style="margin-top:6px">
+          <button onclick="atom('send_text')">发送文本</button>
+        </div>
+        <label>发送文件（path）</label>
+        <input id="aPath" value="D:\\Desktop\\wx_test.txt">
+        <div class="row" style="margin-top:6px">
+          <button onclick="atom('send_file')">发送文件</button>
+        </div>
+        <label>点击 / 输入</label>
+        <div class="row">
+          <input id="aX" type="number" value="1082" placeholder="x">
+          <input id="aY" type="number" value="85" placeholder="y">
+          <button onclick="atom('click')">点击</button>
+          <button class="ghost" onclick="atom('enter')">回车</button>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <input id="aType" value="测试">
+          <button onclick="atom('type')">输入</button>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <section class="module">
+    <h3>模块 2 · 监听</h3>
+    <div class="cards">
+      <section class="card">
+        <h2>监听</h2>
+        <div class="row">
+          <div><label>间隔(秒)</label><input id="mInterval" type="number" value="1"></div>
+          <div><label>窗口(秒)</label><input id="mWindow" type="number" value="300"></div>
+          <div><label>淘汰(秒)</label><input id="mTtl" type="number" value="600"></div>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <button onclick="monitor('start')">开始</button>
+          <button class="danger" onclick="monitor('stop')">停止</button>
+        </div>
+        <div id="monitorBox" class="muted" style="margin-top:6px">未运行</div>
+      </section>
+
+      <section class="card">
+        <h2>待回复</h2>
+        <div id="pendingBox" class="muted">—</div>
+        <div class="row" style="margin-top:6px">
+          <button class="ghost" onclick="loadPending()">刷新</button>
+        </div>
+      </section>
     </div>
   </section>
 
   <section class="card">
-    <h2>原子函数</h2>
-    <label>联系人</label>
-    <input id="aContact" value="文件传输助手">
-    <div class="row" style="margin-top:6px">
-      <button onclick="atom('load_chat')">加载聊天</button>
-    </div>
-    <label>回复文本</label>
-    <input id="aText" value="测试">
-    <div class="row" style="margin-top:6px">
-      <button onclick="atom('send_text')">发送文本</button>
-    </div>
-    <label>点击 / 输入</label>
-    <div class="row">
-      <input id="aX" type="number" value="1082" placeholder="x">
-      <input id="aY" type="number" value="85" placeholder="y">
-      <button onclick="atom('click')">点击</button>
-      <button class="ghost" onclick="atom('enter')">回车</button>
-    </div>
-    <div class="row" style="margin-top:6px">
-      <input id="aType" value="测试">
-      <button onclick="atom('type')">输入</button>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>监听</h2>
-    <div class="row">
-      <div><label>间隔(秒)</label><input id="mInterval" type="number" value="1"></div>
-      <div><label>窗口(秒)</label><input id="mWindow" type="number" value="300"></div>
-      <div><label>淘汰(秒)</label><input id="mTtl" type="number" value="600"></div>
-    </div>
-    <div class="row" style="margin-top:6px">
-      <button onclick="monitor('start')">开始</button>
-      <button class="danger" onclick="monitor('stop')">停止</button>
-    </div>
-    <div id="monitorBox" class="muted" style="margin-top:6px">未运行</div>
-  </section>
-
-  <section class="card">
-    <h2>待回复</h2>
-    <div id="pendingBox" class="muted">—</div>
-    <div class="row" style="margin-top:6px">
-      <button class="ghost" onclick="loadPending()">刷新</button>
-    </div>
-  </section>
-
-  <section class="card" style="grid-column:1/-1">
     <h2>输出</h2>
     <pre id="out">—</pre>
   </section>
@@ -148,6 +179,7 @@ async function atom(name){
   const body = {
     contact: $('aContact').value.trim(),
     text: (name === 'type') ? $('aType').value : $('aText').value,
+    path: $('aPath') ? $('aPath').value.trim() : '',
     x: +$('aX').value, y: +$('aY').value,
   };
   show(await api('POST','/api/atom/'+name, body));
@@ -207,6 +239,19 @@ def create_app():
     @app.get("/api/status")
     def api_status():
         return jsonify(f_status.status())
+
+    @app.post("/api/activate")
+    def api_activate():
+        from ..atom import desk
+        hwnd, _d = desk.find_wechat()
+        if not hwnd:
+            return jsonify({"ok": False, "code": "ERR_NO_MAIN_WINDOW",
+                            "message": "找不到微信窗口", "data": None})
+        desk.show(hwnd, restore=True)
+        ok = desk.activate(hwnd)
+        return jsonify({"ok": ok, "code": "OK" if ok else "ERR_INTERNAL",
+                        "message": "已激活（屏幕会闪一下）" if ok else "激活失败",
+                        "data": {"hwnd": hwnd}})
 
     @app.post("/api/init")
     def api_init():
