@@ -42,11 +42,40 @@ def _primary_work_area() -> Optional[dict]:
 WM_CLOSE = 0x0010
 
 
+# 微信 4.x 的窗口类：
+#   主窗口      Qt51514QWindowIcon
+#   搜一搜/搜索弹层  Qt51514QWindowToolSaveBits   ← 关键
+#   托盘消息窗  Qt51514WxTrayIconMessageWindowClass（要排除）
+QT_WINDOW_PREFIX = "Qt51514QWindow"
+
+
 def _qt_windows(desktop: str) -> list:
-    """某个桌面上属于微信进程的 Qt 顶层窗口（主窗口 + 可能的搜一搜独立窗口）。"""
+    """某个桌面上属于微信进程的 Qt 主窗口 / 搜一搜窗口。"""
     pids = set(wx_process.pids())
     return [w for w in desk.windows(desktop)
-            if w["pid"] in pids and w["class"].startswith("Qt")]
+            if w["pid"] in pids and w["class"].startswith(QT_WINDOW_PREFIX)]
+
+
+def _close_qt_window(win: int) -> bool:
+    """关一个独立 Qt 窗口：WM_CLOSE -> SC_CLOSE -> 点右上角 ×。"""
+    u = ctypes.windll.user32
+    u.IsWindow.argtypes = [ctypes.c_void_p]
+    u.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint,
+                               ctypes.c_size_t, ctypes.c_ssize_t]
+
+    u.SendMessageW(win, 0x0010, 0, 0)      # WM_CLOSE
+    time.sleep(0.3)
+    if not u.IsWindow(win):
+        return True
+    u.SendMessageW(win, 0x0112, 0xF060, 0)  # WM_SYSCOMMAND SC_CLOSE
+    time.sleep(0.3)
+    if not u.IsWindow(win):
+        return True
+    r = desk.rect(win)
+    if r and r["width"] > 80:
+        wx_input.click(win, r["width"] - 20, 20)   # 点右上角 ×
+        time.sleep(0.4)
+    return not u.IsWindow(win)
 
 
 def close_search_page(hwnd: int, desktop: str) -> bool:
@@ -61,7 +90,7 @@ def close_search_page(hwnd: int, desktop: str) -> bool:
     Returns: 是否已清理干净（没有搜一搜了）。
     """
     embedded = desk.embedded_pages(hwnd)
-    others = [w for w in _qt_windows(desktop) if w["hwnd"] != hwnd]
+    others = _search_windows(desktop, hwnd)
     if not embedded and not others:
         return True
 
@@ -77,20 +106,34 @@ def close_search_page(hwnd: int, desktop: str) -> bool:
         else:
             log.warning("缺少点位 search_split_button，无法分离内嵌搜一搜")
 
-    # 关掉所有非主窗口的 Qt 窗口（分离出来的那个）
+    # 关掉搜一搜窗口（AppEx 容器 / 分离出来的 Qt 窗口）
     closed = 0
-    for w in _qt_windows(desktop):
-        if w["hwnd"] == hwnd:
-            continue
-        log.info("关闭搜一搜窗口 hwnd=%s title=%r", w["hwnd"], w["title"])
-        wx_input._send(w["hwnd"], WM_CLOSE, 0, 0)
-        closed += 1
+    for w in _search_windows(desktop, hwnd):
+        log.info("关闭搜一搜窗口 hwnd=%s title=%r class=%r",
+                 w["hwnd"], w["title"], w["class"])
+        if _close_qt_window(w["hwnd"]):
+            closed += 1
     if closed:
         time.sleep(0.4)
 
-    ok_now = not desk.embedded_pages(hwnd) and         not [w for w in _qt_windows(desktop) if w["hwnd"] != hwnd]
+    ok_now = not desk.embedded_pages(hwnd) and not _search_windows(desktop, hwnd)
     log.info("关闭搜一搜: 关闭 %d 个独立窗口，清理完成=%s", closed, ok_now)
     return ok_now
+
+
+def _appex_windows(desktop: str) -> list:
+    """WeChatAppEx.exe（搜一搜/小程序容器）的窗口。"""
+    pids = set(wx_process.appex_pids())
+    return [w for w in desk.windows(desktop) if w["pid"] in pids]
+
+
+def _search_windows(desktop: str, main_hwnd: int) -> list:
+    """所有「搜一搜」候选窗口：AppEx 窗口 + 非主窗口的 Qt 窗口。"""
+    out = list(_appex_windows(desktop))
+    for w in _qt_windows(desktop):
+        if w["hwnd"] != main_hwnd:
+            out.append(w)
+    return out
 
 
 def _wechat_windows(desktop: str) -> list:
@@ -125,6 +168,14 @@ def init_window() -> dict:
     desk.show(hwnd, restore=True)
     time.sleep(0.3)
 
+    # 先清掉「搜一搜」（内嵌 / 独立），否则它会占着窗口并吃掉输入
+    embedded = desk.embedded_pages(hwnd)
+    others = _search_windows(desktop_name, hwnd)
+    if embedded or others:
+        log.info("检测到搜一搜（内嵌=%s 独立=%d），清理", bool(embedded), len(others))
+        close_search_page(hwnd, desktop_name)
+        time.sleep(0.2)
+
     wins = _wechat_windows(desktop_name)
     if len(wins) != 1:
         log.warning("微信可见窗口 %d 个: %s", len(wins),
@@ -142,7 +193,7 @@ def init_window() -> dict:
     # ⚠️ 绝不能对主窗口发 Esc —— 那会把整个微信窗口最小化。
     closed_page = False
     embedded = desk.embedded_pages(hwnd)
-    others = [w for w in _qt_windows(desktop_name) if w["hwnd"] != hwnd]
+    others = _search_windows(desktop_name, hwnd)
     if embedded or others:
         log.info("检测到搜一搜（内嵌=%s 独立=%d），清理", bool(embedded), len(others))
         closed_page = close_search_page(hwnd, desktop_name)

@@ -46,8 +46,7 @@ def send_text(text: str, hwnd: int = None, wait: float = 0.4) -> dict:
 
     text = str(text)
     log.info("发送文本 %d 字", len(text))
-    wx_input.clear(h)
-    time.sleep(0.12)
+    # 不预先清空（退格会让输入框失焦）；聊天输入框发完会自动清空
     ok_type = wx_input.type_text(h, text, per_char=0.05)
     if not ok_type:
         return fail(EC.ERR_INPUT, "输入文本失败（窗口消息未送达）")

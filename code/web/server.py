@@ -30,115 +30,82 @@ PAGE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>微信控制器 · 测试台</title>
+<title>微信控制器</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   body { margin:0; font:14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
          background:#14161a; color:#d7dae0; }
-  header { padding:14px 18px; background:#1b1e24; border-bottom:1px solid #2a2f38;
-           display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-  header h1 { font-size:16px; margin:0; font-weight:600; }
+  header { padding:12px 16px; background:#1b1e24; border-bottom:1px solid #2a2f38;
+           display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  header h1 { font-size:15px; margin:0; }
   .pill { font-size:12px; padding:2px 8px; border-radius:999px; background:#2a2f38; }
   .pill.ok { background:#1f5135; color:#9be3b4; }
   .pill.bad { background:#5a2328; color:#f2a7ad; }
-  main { max-width:1100px; margin:0 auto; padding:18px; display:grid; gap:16px;
-         grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); }
-  .card { background:#1b1e24; border:1px solid #2a2f38; border-radius:12px; padding:14px; }
-  .card h2 { font-size:14px; margin:0 0 10px; color:#9aa4b2; font-weight:600; }
-  label { display:block; font-size:12px; color:#8b95a3; margin:8px 0 4px; }
-  input, textarea, select { width:100%; padding:9px 10px; border-radius:8px;
-    border:1px solid #333a45; background:#11141a; color:#e6e9ee; font:inherit; }
-  textarea { min-height:76px; resize:vertical; }
-  button { margin-top:10px; padding:9px 14px; border:0; border-radius:8px;
-    background:#2f6fed; color:#fff; font:inherit; cursor:pointer; }
+  main { max-width:980px; margin:0 auto; padding:14px; display:grid; gap:12px;
+         grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); }
+  .card { background:#1b1e24; border:1px solid #2a2f38; border-radius:10px; padding:12px; }
+  .card h2 { font-size:13px; margin:0 0 8px; color:#9aa4b2; }
+  label { display:block; font-size:12px; color:#8b95a3; margin:6px 0 3px; }
+  input, select { width:100%; padding:8px 9px; border-radius:7px; border:1px solid #333a45;
+                  background:#11141a; color:#e6e9ee; font:inherit; }
+  button { padding:8px 12px; border:0; border-radius:7px; background:#2f6fed; color:#fff;
+           font:inherit; cursor:pointer; }
   button.ghost { background:#2a2f38; }
   button.danger { background:#b23b45; }
-  button:disabled { opacity:.5; cursor:default; }
-  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; align-items:end; }
   .row > * { flex:1; }
+  .row > button { flex:0 0 auto; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
-  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid #262b33; }
+  th, td { text-align:left; padding:5px 6px; border-bottom:1px solid #262b33; }
   th { color:#8b95a3; font-weight:500; }
-  pre { margin:10px 0 0; padding:10px; background:#0f1216; border-radius:8px;
-        max-height:260px; overflow:auto; font-size:12px; white-space:pre-wrap;
+  pre { margin:8px 0 0; padding:9px; background:#0f1216; border-radius:7px;
+        max-height:220px; overflow:auto; font-size:12px; white-space:pre-wrap;
         color:#a8b3c1; }
   .muted { color:#6f7987; font-size:12px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>微信控制器 · 测试台</h1>
-  <span id="st" class="pill">检查中…</span>
+  <h1>微信控制器</h1>
+  <span id="st" class="pill">…</span>
   <span class="muted" id="stDetail"></span>
 </header>
-
 <main>
   <section class="card">
-    <h2>状态</h2>
-    <div id="statusBox" class="muted">—</div>
-    <div class="row">
-      <button class="ghost" onclick="refreshAll()">刷新</button>
+    <h2>发送</h2>
+    <label>联系人</label>
+    <input id="contact" value="文件传输助手">
+    <label>文本</label>
+    <input id="text" value="测试消息">
+    <div class="row" style="margin-top:8px">
+      <button onclick="api('POST','/api/send_test',{contact:$('contact').value,text:$('text').value}).then(show)">发送测试消息</button>
       <button class="ghost" onclick="api('POST','/api/init',{}).then(show)">窗口初始化</button>
     </div>
   </section>
 
   <section class="card">
-    <h2>发送</h2>
-    <label>联系人 / 群聊</label>
-    <input id="contact" value="文件传输助手">
-    <label>文本</label>
-    <textarea id="text" placeholder="要发送的文字"></textarea>
-    <label>文件绝对路径（可选）</label>
-    <input id="file" placeholder="D:/path/a.pdf">
-    <div class="row">
-      <button onclick="send('text')">发文本</button>
-      <button onclick="send('file')">发文件</button>
-      <button class="ghost" onclick="send('both')">两个都发</button>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>原子函数（单独测试）</h2>
-    <div class="row"><button onclick="atom('window_init')">窗口初始化</button></div>
-    <label>加载聊天（contact）</label>
-    <div class="row">
-      <input id="aContact" value="文件传输助手">
+    <h2>原子函数</h2>
+    <label>联系人</label>
+    <input id="aContact" value="文件传输助手">
+    <div class="row" style="margin-top:6px">
       <button onclick="atom('load_chat')">加载聊天</button>
     </div>
-    <label>回复文本（text）</label>
-    <div class="row">
-      <input id="aText" placeholder="要发送的文字">
-      <button onclick="atom('send_text')">回复文本</button>
+    <label>回复文本</label>
+    <input id="aText" value="测试">
+    <div class="row" style="margin-top:6px">
+      <button onclick="atom('send_text')">发送文本</button>
     </div>
-    <label>发送文件（path）</label>
+    <label>点击 / 输入</label>
     <div class="row">
-      <input id="aPath" placeholder="D:/path/a.pdf">
-      <button onclick="atom('send_file')">发送文件</button>
-    </div>
-    <label>点击坐标（客户区）</label>
-    <div class="row">
-      <input id="aX" type="number" placeholder="x">
-      <input id="aY" type="number" placeholder="y">
+      <input id="aX" type="number" value="1082" placeholder="x">
+      <input id="aY" type="number" value="85" placeholder="y">
       <button onclick="atom('click')">点击</button>
-    </div>
-    <label>输入文字（当前焦点）</label>
-    <div class="row">
-      <input id="aType" placeholder="abc">
-      <button onclick="atom('type')">输入</button>
       <button class="ghost" onclick="atom('enter')">回车</button>
     </div>
-    <div class="row">
-      <button class="ghost" onclick="atom('switch_hidden')">切到隐藏桌面</button>
-      <button class="ghost" onclick="atom('switch_main')">切回主桌面</button>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>待回复列表</h2>
-    <div id="pendingBox" class="muted">—</div>
-    <div class="row">
-      <button class="ghost" onclick="loadPending()">刷新</button>
+    <div class="row" style="margin-top:6px">
+      <input id="aType" value="测试">
+      <button onclick="atom('type')">输入</button>
     </div>
   </section>
 
@@ -147,24 +114,20 @@ PAGE = """<!doctype html>
     <div class="row">
       <div><label>间隔(秒)</label><input id="mInterval" type="number" value="1"></div>
       <div><label>窗口(秒)</label><input id="mWindow" type="number" value="300"></div>
-    </div>
-    <div class="row">
-      <div><label>我的微信名</label><input id="mSelf" value="salingo"></div>
       <div><label>淘汰(秒)</label><input id="mTtl" type="number" value="600"></div>
     </div>
-    <div class="row">
-      <button onclick="monitor('start')">开始监听</button>
+    <div class="row" style="margin-top:6px">
+      <button onclick="monitor('start')">开始</button>
       <button class="danger" onclick="monitor('stop')">停止</button>
     </div>
-    <div id="monitorBox" class="muted" style="margin-top:8px">—</div>
+    <div id="monitorBox" class="muted" style="margin-top:6px">未运行</div>
   </section>
 
   <section class="card">
-    <h2>点位（客户区坐标）</h2>
-    <div id="pointsBox"></div>
-    <div class="row">
-      <button class="ghost" onclick="loadPoints()">刷新</button>
-      <button onclick="savePoints()">保存</button>
+    <h2>待回复</h2>
+    <div id="pendingBox" class="muted">—</div>
+    <div class="row" style="margin-top:6px">
+      <button class="ghost" onclick="loadPending()">刷新</button>
     </div>
   </section>
 
@@ -173,112 +136,55 @@ PAGE = """<!doctype html>
     <pre id="out">—</pre>
   </section>
 </main>
-
 <script>
-const $ = id => document.getElementById(id);
+function $(id){ return document.getElementById(id); }
 function show(v){ $('out').textContent = typeof v === 'string' ? v : JSON.stringify(v, null, 2); }
-
 async function api(method, url, body){
   const opt = { method, headers: {'Content-Type':'application/json'} };
   if (body) opt.body = JSON.stringify(body);
-  const r = await fetch(url, opt);
-  return await r.json();
+  return await (await fetch(url, opt)).json();
 }
-
-async function refreshAll(){ await Promise.all([loadStatus(), loadPending(), loadPoints(), loadMonitor()]); }
-
+async function atom(name){
+  const body = {
+    contact: $('aContact').value.trim(),
+    text: (name === 'type') ? $('aType').value : $('aText').value,
+    x: +$('aX').value, y: +$('aY').value,
+  };
+  show(await api('POST','/api/atom/'+name, body));
+}
+async function monitor(action){
+  const body = action === 'start' ? {
+    interval: +$('mInterval').value, window: +$('mWindow').value, ttl: +$('mTtl').value
+  } : {};
+  show(await api('POST','/api/monitor/'+action, body));
+  loadMonitor();
+}
 async function loadStatus(){
-  const r = await api('GET','/api/status');
-  const d = r.data || {};
+  const r = await api('GET','/api/status'); const d = r.data || {};
   $('st').textContent = r.ok ? '已登录' : (d.running ? '未登录' : '未启动');
   $('st').className = 'pill ' + (r.ok ? 'ok' : 'bad');
   $('stDetail').textContent = d.wxid || '';
-  $('statusBox').innerHTML =
-    `running: <b>${d.running}</b> · logged_in: <b>${d.logged_in}</b><br>` +
-    `wxid: ${d.wxid||'-'}<br>data: ${d.active_db_dir||'-'}`;
 }
-
-async function send(kind){
-  const contact = $('contact').value.trim();
-  const text = $('text').value;
-  const file = $('file').value.trim();
-  let r;
-  if (kind === 'text') r = await api('POST','/api/send',{contact,text});
-  else if (kind === 'file') r = await api('POST','/api/send',{contact,file_path:file});
-  else r = await api('POST','/api/send',{contact,text,file_path:file});
-  show(r);
-  loadPending();
-}
-
-async function atom(name){
-  const body = {
-    contact: $('aContact') ? $('aContact').value.trim() : '',
-    text: $('aText') ? $('aText').value : '',
-    path: $('aPath') ? $('aPath').value.trim() : '',
-    x: $('aX') ? +$('aX').value : null,
-    y: $('aY') ? +$('aY').value : null,
-  };
-  if (name === 'type') body.text = $('aType').value;
-  show(await api('POST','/api/atom/'+name, body));
-}
-
 async function loadPending(){
-  const r = await api('GET','/api/pending');
-  const d = r.data || {};
-  const rows = d.items || [];
+  const r = await api('GET','/api/pending'); const rows = (r.data||{}).items || [];
   $('pendingBox').innerHTML = rows.length
-    ? `<table><tr><th>会话</th><th>最后消息</th><th>状态</th></tr>` +
-      rows.map(x=>`<tr><td>${x.chat_name||''}</td><td>${x.last_time||''}</td><td>${x.status||''}</td></tr>`).join('') +
-      `</table>`
+    ? '<table><tr><th>会话</th><th>最后消息</th><th>状态</th></tr>' +
+      rows.map(x=>`<tr><td>${x.chat_name||''}</td><td>${x.last_time||''}</td><td>${x.status||''}</td></tr>`).join('') + '</table>'
     : '<span class="muted">（空）</span>';
 }
-
-async function monitor(action){
-  const body = action === 'start' ? {
-    interval: +$('mInterval').value, window: +$('mWindow').value,
-    self_name: $('mSelf').value, ttl: +$('mTtl').value
-  } : {};
-  const r = await api('POST','/api/monitor/'+action, body);
-  show(r);
-  loadMonitor();
-}
-
 async function loadMonitor(){
-  const r = await api('GET','/api/monitor');
-  const d = r.data || {};
+  const r = await api('GET','/api/monitor'); const d = r.data || {};
   $('monitorBox').textContent = d.running
-    ? `运行中 · ${d.info.round||0} 轮 · pending ${d.info.pending||0} · replying ${d.info.replying||0}`
+    ? `运行中 · ${(d.info||{}).round||0} 轮 · pending ${(d.info||{}).pending||0}`
     : '未运行';
 }
-
-async function loadPoints(){
-  const r = await api('GET','/api/points');
-  const p = r.data || {};
-  const keys = Object.keys(p).filter(k=>!k.startsWith('_'));
-  $('pointsBox').innerHTML = keys.map(k=>`
-    <div class="row" style="align-items:end;margin-bottom:6px">
-      <div style="flex:2"><label>${k}</label></div>
-      <div><label>x</label><input data-pk="${k}" data-axis="x" type="number" value="${p[k].x}"></div>
-      <div><label>y</label><input data-pk="${k}" data-axis="y" type="number" value="${p[k].y}"></div>
-    </div>`).join('');
-}
-
-async function savePoints(){
-  const p = {};
-  document.querySelectorAll('[data-pk]').forEach(el=>{
-    const k = el.dataset.pk;
-    p[k] = p[k] || {};
-    p[k][el.dataset.axis] = +el.value;
-  });
-  show(await api('POST','/api/points', p));
-}
-
-refreshAll();
-setInterval(() => { loadStatus(); loadMonitor(); loadPending(); }, 4000);
+loadStatus(); loadPending(); loadMonitor();
+setInterval(()=>{ loadStatus(); loadPending(); loadMonitor(); }, 4000);
 </script>
 </body>
 </html>
 """
+
 
 
 def _pending_rows() -> list:
@@ -324,17 +230,23 @@ def create_app():
             if not hwnd:
                 return jsonify({"ok": False, "code": "ERR_NO_MAIN_WINDOW",
                                 "message": "找不到微信窗口", "data": None})
-            ok = wx_input.click(hwnd, int(body.get("x") or 0), int(body.get("y") or 0))
+            # 页面上填的是**屏幕绝对坐标**，这里转成客户区再发消息
+            pt = {"x": int(body.get("x") or 0), "y": int(body.get("y") or 0)}
+            cx, cy = desk.point_to_client(hwnd, pt)
+            ok = wx_input.click(hwnd, cx, cy)
             return jsonify({"ok": ok, "code": "OK" if ok else "ERR_INPUT",
-                            "message": "点击已发送" if ok else "点击失败",
-                            "data": {"x": body.get("x"), "y": body.get("y")}})
-        if name == "type":
+                            "message": f"点击屏幕({pt['x']},{pt['y']}) -> 客户区({cx},{cy})"
+                                       if ok else "点击失败",
+                            "data": {"screen": pt, "client": [cx, cy]}})
+        if name in ("type", "type_only"):
             if not hwnd:
                 return jsonify({"ok": False, "code": "ERR_NO_MAIN_WINDOW",
                                 "message": "找不到微信窗口", "data": None})
-            ok = wx_input.type_text(hwnd, body.get("text") or "")
+            text = body.get("text") or ""
+            ok = wx_input.type_text(hwnd, text)
             return jsonify({"ok": ok, "code": "OK" if ok else "ERR_INPUT",
-                            "message": "输入已发送" if ok else "输入失败", "data": None})
+                            "message": "输入已发送" if ok else "输入失败",
+                            "data": {"text": text}})
         if name == "enter":
             if not hwnd:
                 return jsonify({"ok": False, "code": "ERR_NO_MAIN_WINDOW",
@@ -349,6 +261,13 @@ def create_app():
                             "message": f"切换到 {target}", "data": {"desktop": target}})
         return jsonify({"ok": False, "code": "ERR_UNSUPPORTED",
                         "message": f"未知原子: {name}", "data": None})
+
+    @app.post("/api/send_test")
+    def api_send_test():
+        from ..func import send_test
+        body = request.get_json(silent=True) or {}
+        return jsonify(send_test(text=body.get("text"),
+                                 contact=body.get("contact") or "文件传输助手"))
 
     @app.post("/api/send")
     def api_send():

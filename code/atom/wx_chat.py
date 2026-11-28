@@ -45,39 +45,30 @@ def load_chat(name: str, hwnd: int = None, wait: float = 0.9) -> dict:
     if not h:
         return fail(EC.ERR_NO_MAIN_WINDOW, "找不到微信主窗口（先做窗口初始化）")
 
-    pt = config.get_point("chat_search")
-    if not pt:
+    pt0 = config.get_point("chat_icon")       # 点位0：聊天入口
+    pt1 = config.get_point("chat_search")     # 点位1：搜索框
+    if not pt1:
         return fail(EC.ERR_NO_POINT,
-                    "缺少点位 chat_search（微信搜索框）。"
-                    "用 mouse_coords 采集后 points set 保存")
+                    "缺少点位 chat_search（微信搜索框）")
 
-    # 搜一搜会吃掉输入：内嵌的点分离按钮再关，独立的直接关（不能用 Esc）
-    from . import wx_window as _ww
-    if desk.has_embedded_page(h) or _ww._qt_windows(desk.HIDDEN if desk.find_window(desk.HIDDEN, "微信", "Qt") else desk.MAIN)[1:]:
-        _ww.close_search_page(h, desk.HIDDEN if desk.find_window(desk.HIDDEN, "微信", "Qt") else desk.MAIN)
+    if pt0:
+        cx, cy = desk.point_to_client(h, pt0)
+        wx_input.click(h, cx, cy)
+        time.sleep(0.2)
 
-    log.info("加载聊天 %r（搜索框屏幕 %s,%s）", name, pt["x"], pt["y"])
-    # 点击展开搜索框 -> 退格清空 -> **重新点击**确保输入焦点还在搜索框
-    # （连发退格到空框时，微信可能把搜索框收起/失焦，后面的输入就丢了）
-    cx, cy = desk.point_to_client(h, pt)
+    cx, cy = desk.point_to_client(h, pt1)
     wx_input.click(h, cx, cy)
     time.sleep(0.25)
-    wx_input.clear(h, count=20)
-    time.sleep(0.12)
-    wx_input.click(h, cx, cy)
-    time.sleep(0.15)
-    # 慢一点逐字输入，避免 WM_CHAR 堆积导致丢字/乱序
-    wx_input.type_text(h, str(name), per_char=0.06)
-    # 输入完先等微信把搜索结果算出来，再回车
+    wx_input.type_text(h, str(name))
     time.sleep(0.5)
     wx_input.press_enter(h)
-    # 回车后等聊天真正加载完，再交给发送步骤
     time.sleep(max(0.5, wait - 0.5))
 
-    # 回车后如果冒出了「搜一搜」= 没有匹配到聊天（退化成网络搜索）
+    # 回车后如果冒出了「搜一搜」= 没匹配到聊天（退化成网络搜索）
     from . import wx_window as _ww
-    desktop_name = desk.HIDDEN if desk.find_window(desk.HIDDEN, "微信", "Qt") else desk.MAIN
-    others = [w for w in _ww._qt_windows(desktop_name) if w["hwnd"] != h]
+    desktop_name = (desk.HIDDEN if desk.find_window(desk.HIDDEN, "微信", "Qt")
+                    else desk.MAIN)
+    others = _ww._search_windows(desktop_name, h)
     if desk.has_embedded_page(h) or others:
         log.warning("加载聊天失败（出现搜一搜）: %r", name)
         _ww.close_search_page(h, desktop_name)
@@ -86,4 +77,4 @@ def load_chat(name: str, hwnd: int = None, wait: float = 0.9) -> dict:
                     {"hwnd": h, "name": str(name)})
 
     return ok(f"已加载聊天: {name}", {"hwnd": h, "name": str(name),
-                                      "point": pt})
+                                      "point": pt1})

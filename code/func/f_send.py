@@ -31,6 +31,13 @@ def send_text_to(contact: str, text: str, wait: float = 0.6) -> dict:
     return _run(contact, text=text, file_path=None, wait=wait)
 
 
+def send_test(text: str = None, contact: str = "文件传输助手") -> dict:
+    """直接发一条测试消息（默认发给文件传输助手）。"""
+    import time as _t
+    body = text or ("测试消息 " + _t.strftime("%H:%M:%S"))
+    return send_text_to(contact or "文件传输助手", body)
+
+
 def send_file_to(contact: str, file_path: str, wait: float = 1.2) -> dict:
     """给联系人/群聊发送一个文件（内部完成 初始化 + 加载聊天 + 选中 + 回车发送）。"""
     return _run(contact, text=None, file_path=file_path, wait=wait)

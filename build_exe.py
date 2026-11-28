@@ -74,6 +74,10 @@ def build(mode: str = "onefile") -> int:
         "--hidden-import", "flask",
         "--hidden-import", "requests",
         "--hidden-import", "keystone",
+        # 浏览器测试台（Flask）只在源码跑，exe 里不带
+        "--exclude-module", "code.web",
+        "--exclude-module", "code.web.server",
+        "--exclude-module", "flask",
     ]
 
     print("PyInstaller 参数:\n  " + "\n  ".join(args))

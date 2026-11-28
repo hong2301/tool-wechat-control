@@ -25,7 +25,7 @@ log = get_logger(__name__)
 
 # 覆盖 3.x（WeChat.exe）与 4.x（Weixin.exe）
 WECHAT_EXES = {"wechat.exe", "weixin.exe"}
-# 小程序 / 公众号文章 等外部渲染容器
+# 小程序 / 公众号文章 / 搜一搜 容器进程（搜一搜窗口属于它，不是 Weixin.exe）
 WECHAT_APPEX = "wechatappex.exe"
 
 TH32CS_SNAPPROCESS = 0x00000002
@@ -135,6 +135,11 @@ def pids() -> List[int]:
     ps = pids_by_exe(WECHAT_EXES)
     log.debug("微信进程: %s", ps or "未运行")
     return ps
+
+
+def appex_pids() -> List[int]:
+    """微信内嵌容器（WeChatAppEx.exe）的进程 PID——搜一搜窗口属于它。"""
+    return pids_by_exe([WECHAT_APPEX])
 
 
 def is_running() -> bool:

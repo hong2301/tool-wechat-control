@@ -162,6 +162,100 @@ def press_enter(hwnd: int, settle: float = 0.15) -> bool:
     return ok
 
 
+# ---------------------------------------------------------------------------
+# 真实键盘/鼠标（SendInput）：作用于**当前活动桌面**的前台窗口。
+# 隐藏桌面活动、微信在前台时可用；主桌面活动时打不到微信。
+# ---------------------------------------------------------------------------
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
+INPUT_KEYBOARD = 1
+INPUT_MOUSE = 0
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_ABSOLUTE = 0x8000
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", ctypes.c_ushort), ("wScan", ctypes.c_ushort),
+                ("dwFlags", ctypes.c_ulong), ("time", ctypes.c_ulong),
+                ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long),
+                ("mouseData", ctypes.c_ulong), ("dwFlags", ctypes.c_ulong),
+                ("time", ctypes.c_ulong), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_ulong), ("u", _INPUTUNION)]
+
+
+def _send_input(events: list) -> bool:
+    if not events:
+        return True
+    u = ctypes.windll.user32
+    u.SendInput.argtypes = [ctypes.c_uint, ctypes.POINTER(_INPUT), ctypes.c_int]
+    u.SendInput.restype = ctypes.c_uint
+    arr = (_INPUT * len(events))(*events)
+    return u.SendInput(len(events), arr, ctypes.sizeof(_INPUT)) == len(events)
+
+
+def _key_event(vk: int) -> list:
+    return [
+        _INPUT(type=INPUT_KEYBOARD, u=_INPUTUNION(ki=_KEYBDINPUT(vk, 0, 0, 0, 0))),
+        _INPUT(type=INPUT_KEYBOARD, u=_INPUTUNION(ki=_KEYBDINPUT(vk, 0, KEYEVENTF_KEYUP, 0, 0))),
+    ]
+
+
+def type_input(text: str, per_char: float = 0.02) -> bool:
+    """真实键盘输入（SendInput + KEYEVENTF_UNICODE，中文/emoji 都能打）。
+
+    ⚠️ 只作用于**当前活动桌面**的前台窗口；微信在隐藏桌面时，先切到隐藏桌面。
+    """
+    ok = True
+    for ch in text:
+        code = ord(ch)
+        if code > 0xFFFF:
+            code -= 0x10000
+            units = [0xD800 + (code >> 10), 0xDC00 + (code & 0x3FF)]
+        else:
+            units = [code]
+        for unit in units:
+            events = [
+                _INPUT(type=INPUT_KEYBOARD,
+                       u=_INPUTUNION(ki=_KEYBDINPUT(0, unit, KEYEVENTF_UNICODE, 0, 0))),
+                _INPUT(type=INPUT_KEYBOARD,
+                       u=_INPUTUNION(ki=_KEYBDINPUT(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0))),
+            ]
+            ok = _send_input(events) and ok
+            time.sleep(per_char)
+    return ok
+
+
+def press_input(vk: int) -> bool:
+    """真实按键（如回车 VK_RETURN）。"""
+    return _send_input(_key_event(vk))
+
+
+def click_input(x: int, y: int) -> bool:
+    """真实鼠标点击（屏幕绝对坐标）。"""
+    u = ctypes.windll.user32
+    u.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+    u.SetCursorPos(int(x), int(y))
+    time.sleep(0.05)
+    ok = True
+    for flag in (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP):
+        ok = _send_input([_INPUT(type=INPUT_MOUSE,
+                                 u=_INPUTUNION(mi=_MOUSEINPUT(0, 0, 0, flag, 0, 0)))]) and ok
+        time.sleep(0.03)
+    return ok
+
+
 def press_escape(hwnd: int, settle: float = 0.1) -> bool:
     ok = press_key(hwnd, VK_ESCAPE)
     time.sleep(settle)
