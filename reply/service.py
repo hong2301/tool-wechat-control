@@ -108,7 +108,8 @@ def _build_prompt(chat_name: str, is_group: bool, messages: list) -> str:
 
     判断/语气交给 salingo 自己（它的 AGENTS.md 里有）。
     """
-    head = "微信那边来消息：" + (f"（群聊：{chat_name}）" if is_group else f"（{chat_name}）")
+    head = (f"你的微信来消息了：{chat_name}" +
+            ("（群聊）" if is_group else "（私聊）"))
     lines = [head, ""]
     for m in messages[-CONTEXT_LIMIT:]:
         who = "我" if m.get("side") == "me" else (m.get("sender") or chat_name)
@@ -270,7 +271,8 @@ def reply_once(dry_run: bool = False,
             _mark_handled(chat_id, last_ts)
             # 延迟放回：发送成功后要等微信 checkpoint（约 10s），期间保持
             # replying，监听会跳过它，不会重复入 pending。
-            delay = REPLY_SETTLE_S if sent_ok else 0
+            settle = int(rules.get("reply_settle_seconds") or REPLY_SETTLE_S)
+            delay = settle if sent_ok else 0
             if delay:
                 threading.Thread(target=_delayed_done,
                                  args=(chat_id, delay), daemon=True).start()

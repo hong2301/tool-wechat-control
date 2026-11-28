@@ -212,6 +212,17 @@ wx_process.window_info(hwnd)  # 主窗口标题 / 矩形（定位、点击要用
 - 单文件版每次启动都要解包约 2s（onefile 机制），所以日常用目录版
 - 重新打包：`python build_exe.py`（单文件）或 `python build_exe.py onedir`（目录版）
 
+## 常驻服务（三个 exe）
+
+```bash
+wechat_ctrl.exe ...            # 命令级（非常驻）
+wechat_monitor.exe             # 监听（常驻，1 秒一轮）
+wechat_reply.exe               # 自动回复（常驻，只监听待回复列表）
+```
+
+`wechat_reply.exe` 需要系统 node（peer-rpc）+ salingo 在线；规则在
+`reply/rules.json`（白名单 / 群聊概率 / 提到必回 / 敏感词 / 时间 / 频率）。
+
 ## 时间范围写法
 
 `2026-09-30`（结束日自动含当天）｜`2026-09-30 14:30`｜`今天` `昨天` `前天`｜

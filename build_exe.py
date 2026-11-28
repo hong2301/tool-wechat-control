@@ -1,19 +1,21 @@
 # -*- coding: utf-8 -*-
-"""打包单文件 exe（放在项目根）：python build_exe.py
+"""打包 exe（三个独立程序）。
 
-产物：
-    wechat_ctrl.exe        项目根，直接双击/命令行使用
-    build/                 中间文件（可删）
+    python build_exe.py ctrl       # wechat_ctrl.exe    命令级（非常驻）
+    python build_exe.py monitor    # wechat_monitor.exe 监听（常驻）
+    python build_exe.py reply      # wechat_reply.exe   自动回复（常驻）
+    python build_exe.py all        # 三个都打
 
-打包内容：
-    code/                  本项目的 common / atom / func / cli
-    code/vendor/src        解析引擎（engine/, backup/, key_scan, chat_list）
-    pycryptodome / zstandard / openpyxl / blackboxprotobuf / flask / keystone
+    # 可选模式（默认 onefile）：onedir 启动更快
+    python build_exe.py ctrl onedir
 
-运行时约定（exe 模式）：
-    - 配置/密钥/点位仍在 ~/.wechat_controller/（跟机器走，不进 exe）
-    - data/ 和 log/ 在 exe 所在目录（paths.py 的 FROZEN 分支）
-    - 引擎从 exe 内解包的 vendor_src 加载
+产物：项目根目录（onefile）或项目根/<name>_dir/（onedir）。
+
+打包约定：
+    - code/ + code/vendor/src（解析引擎）随 exe 走
+    - 命令级/监听 exe **不含** reply 和 web（Flask）
+    - 回复 exe 额外带 reply/peer_rpc（Node 脚本，运行时需要系统 node）
+    - 配置/密钥/点位仍在 ~/.wechat_controller/（不进 exe）
 """
 
 from __future__ import annotations
@@ -25,14 +27,38 @@ import sys
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CODE = os.path.join(ROOT, "code")
 VENDOR = os.path.join(CODE, "vendor", "src")
-ENTRY = os.path.join(CODE, "cli.py")
 BUILD = os.path.join(ROOT, "build")
-NAME = "wechat_ctrl"
+
+TARGETS = {
+    "ctrl": {
+        "entry": os.path.join(CODE, "cli.py"),
+        "name": "wechat_ctrl",
+        "data": [],
+        "excludes": ["code.web", "code.web.server", "reply", "reply.service"],
+    },
+    "monitor": {
+        "entry": os.path.join(CODE, "entry_monitor.py"),
+        "name": "wechat_monitor",
+        "data": [],
+        "excludes": ["code.web", "code.web.server", "reply", "reply.service"],
+    },
+    "reply": {
+        "entry": os.path.join(ROOT, "entry_reply.py"),
+        "name": "wechat_reply",
+        "data": [os.path.join(ROOT, "reply", "peer_rpc")],
+        "excludes": ["code.web", "code.web.server"],
+    },
+}
 
 
-def build(mode: str = "onefile") -> int:
-    if not os.path.isfile(ENTRY):
-        print(f"入口不存在: {ENTRY}")
+def build(target: str = "ctrl", mode: str = "onefile") -> int:
+    cfg = TARGETS.get(target)
+    if not cfg:
+        print(f"未知 target: {target}（可选 {', '.join(TARGETS)}）")
+        return 1
+    entry = cfg["entry"]
+    if not os.path.isfile(entry):
+        print(f"入口不存在: {entry}")
         return 1
     if not os.path.isdir(VENDOR):
         print(f"引擎目录不存在: {VENDOR}")
@@ -41,63 +67,57 @@ def build(mode: str = "onefile") -> int:
     try:
         import PyInstaller.__main__
     except ImportError:
-        print("缺少 pyinstaller，先执行: python -m pip install pyinstaller keystone-engine")
+        print("缺少 pyinstaller: python -m pip install pyinstaller keystone-engine")
         return 1
 
     onefile = mode != "onedir"
-    out_name = NAME
+    name = cfg["name"]
     args = [
-        ENTRY,
-        "--name", out_name,
+        entry,
+        "--name", name,
         *(["--onefile"] if onefile else ["--onedir"]),
         "--console",
         "--noconfirm",
         "--clean",
-        "--distpath", os.path.join(BUILD, "dist"),
-        "--workpath", os.path.join(BUILD, "work"),
-        "--specpath", BUILD,
+        "--distpath", os.path.join(BUILD, "dist", target),
+        "--workpath", os.path.join(BUILD, "work", target),
+        "--specpath", os.path.join(BUILD, target),
         "--paths", ROOT,
         "--paths", VENDOR,
-        # 引擎随 exe 走（frozen 后 paths.py 从 _MEIPASS/vendor_src 加载）
         "--add-data", f"{VENDOR}{os.pathsep}vendor_src",
-        # 引擎模块（大多在函数内 import，静态分析看不到）
         "--collect-submodules", "engine",
         "--collect-submodules", "backup",
         "--hidden-import", "key_scan",
         "--hidden-import", "chat_list",
-        # 第三方（函数内 import 的必须显式列）
         "--hidden-import", "Crypto",
         "--hidden-import", "Crypto.Cipher.AES",
         "--hidden-import", "zstandard",
         "--hidden-import", "blackboxprotobuf",
         "--hidden-import", "openpyxl",
-        "--hidden-import", "flask",
         "--hidden-import", "requests",
         "--hidden-import", "keystone",
-        # 浏览器测试台（Flask）只在源码跑，exe 里不带
-        "--exclude-module", "code.web",
-        "--exclude-module", "code.web.server",
-        "--exclude-module", "flask",
     ]
+    for d in cfg["data"]:
+        if os.path.isdir(d):
+            args += ["--add-data", f"{d}{os.pathsep}{os.path.relpath(d, ROOT)}"]
+    for m in cfg["excludes"]:
+        args += ["--exclude-module", m]
 
-    print("PyInstaller 参数:\n  " + "\n  ".join(args))
+    print(f"打包 {name}（{mode}）…")
     PyInstaller.__main__.run(args)
 
     if onefile:
-        exe = os.path.join(BUILD, "dist", f"{out_name}.exe")
-        target = os.path.join(ROOT, f"{NAME}.exe")
+        exe = os.path.join(BUILD, "dist", target, f"{name}.exe")
+        dst = os.path.join(ROOT, f"{name}.exe")
         if not os.path.isfile(exe):
             print(f"打包失败，未生成: {exe}")
             return 1
-        shutil.copy2(exe, target)
-        size = os.path.getsize(target) / 1024 / 1024
-        print(f"\n完成: {target}  ({size:.1f} MB)")
-        print("启动会有 1.5~2s 解包开销；要快用: python build_exe.py onedir")
+        shutil.copy2(exe, dst)
+        print(f"完成: {dst} ({os.path.getsize(dst) / 1024 / 1024:.1f} MB)")
         return 0
 
-    # onedir：整个目录放到项目根（启动不用解包，快很多）
-    src_dir = os.path.join(BUILD, "dist", out_name)
-    dst_dir = os.path.join(ROOT, "wechat_ctrl_dir")
+    src_dir = os.path.join(BUILD, "dist", target, name)
+    dst_dir = os.path.join(ROOT, f"{name}_dir")
     if not os.path.isdir(src_dir):
         print(f"打包失败，未生成目录: {src_dir}")
         return 1
@@ -106,10 +126,20 @@ def build(mode: str = "onefile") -> int:
     shutil.copytree(src_dir, dst_dir)
     size = sum(os.path.getsize(os.path.join(b, f))
                for b, _d, fs in os.walk(dst_dir) for f in fs) / 1024 / 1024
-    print(f"\n完成: {dst_dir}  ({size:.1f} MB)")
-    print(f"自检: .\\wechat_ctrl_dir\\{out_name}.exe status")
+    print(f"完成: {dst_dir} ({size:.1f} MB)")
     return 0
 
 
+def main() -> int:
+    target = sys.argv[1] if len(sys.argv) > 1 else "ctrl"
+    mode = sys.argv[2] if len(sys.argv) > 2 else "onefile"
+    if target == "all":
+        rc = 0
+        for t, cfg in TARGETS.items():
+            rc = build(t, mode) or rc
+        return rc
+    return build(target, mode)
+
+
 if __name__ == "__main__":
-    sys.exit(build(sys.argv[1] if len(sys.argv) > 1 else "onefile"))
+    sys.exit(main())

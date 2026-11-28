@@ -35,10 +35,10 @@ python -c "from reply.service import reply_once; print(reply_once(dry_run=True))
 
 | 规则 | 默认 | 说明 |
 |---|---|---|
-| `whitelist.chats` | `["泰运长临"]` | **只回这里列出的会话**（chat_id 或显示名） |
-| `whitelist.dm_always_reply` | `true` | 白名单私聊：每次都回 |
-| `whitelist.groups.reply_probability` | `0.3` | 白名单群聊：按概率回 |
-| `whitelist.groups.reply_when_at` | `true` | 被 @我 必回（优先于概率） |
+| `whitelist.dm` | `["泰运长临"]` | 私聊白名单：**在待回复列表就必回** |
+| `whitelist.groups` | `["在五和🏡"]` | 群聊白名单：提到我必回，否则概率 |
+| `whitelist.group_reply_probability` | `0.33` | 群聊没提到我时按 1/3 概率回 |
+| `whitelist.reply_when_mentioned` | `true` | 群聊文本含 `self_name`（@或名字）必回 |
 | `max_age_minutes` | `10` | 只回最近 N 分钟的消息 |
 | `skip_keywords` | 公众号/服务号/文件传输助手… | 会话名命中就跳过 |
 | `skip_chat_ids` | `[]` | 精确拉黑（优先于白名单） |

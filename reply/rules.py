@@ -60,8 +60,9 @@ def _is_self(msg: dict, self_name: str) -> bool:
 
 
 def _mentions_me(msg: dict, self_name: str) -> bool:
+    """文本里出现自己的名字就算（@salingo 或直接 salingo 都行）。"""
     text = str((msg or {}).get("text") or "")
-    return bool(self_name) and (("@" + self_name) in text)
+    return bool(self_name) and (self_name in text)
 
 
 def decide(chat_id: str, chat_name: str, is_group: bool,
@@ -96,26 +97,22 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
 
     last = _last_msg(messages)
 
-    # 白名单：只回列出的会话（chat_id 或显示名匹配）
+    # 白名单：私聊列 dm、群聊列 groups（chat_id 或显示名匹配）
     wl = rules.get("whitelist") or {}
-    allowed = wl.get("chats") or []
-    if allowed:
-        if chat_id not in allowed and name not in allowed:
-            return _no("不在白名单")
-
-    # 私聊 / 群聊
-    if not is_group:
-        if not wl.get("dm_always_reply", True):
-            return _no("私聊不自动回")
-    else:
-        groups = wl.get("groups") or {}
-        at_me = _mentions_me(last, self_name)
-        if at_me and groups.get("reply_when_at", True):
-            pass                      # 被 @ → 必回
+    if is_group:
+        groups = wl.get("groups") or []
+        if not groups or (chat_id not in groups and name not in groups):
+            return _no("群聊不在白名单")
+        if wl.get("reply_when_mentioned", True) and _mentions_me(last, self_name):
+            pass                      # 提到我 → 必回
         else:
-            prob = float(groups.get("reply_probability", 0) or 0)
+            prob = float(wl.get("group_reply_probability", 0) or 0)
             if prob <= 0 or random.random() >= prob:
                 return _no(f"群聊概率未命中（{prob:.0%}）")
+    else:
+        dm = wl.get("dm") or []
+        if not dm or (chat_id not in dm and name not in dm):
+            return _no("私聊不在白名单")
 
     # 最后一句是不是自己
     if _is_self(last, self_name) and not rules.get("reply_if_last_is_me", False):
