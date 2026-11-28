@@ -50,24 +50,16 @@ def _recent_messages(chat_id: str, limit: int = CONTEXT_LIMIT) -> list:
 
 
 def _build_prompt(chat_name: str, is_group: bool, messages: list) -> str:
-    """把「买家对话」拼成 salingo 能接上的文本。
+    """只负责转发：原始对话 + 一句「微信那边来消息」，不写提示词。
 
-    salingo 侧只能看到它跟我们这个 peer 的往来，**看不到买家的微信记录**，
-    所以这里必须把买家是谁、聊到哪、最后一句是什么说清楚。
+    判断/语气交给 salingo 自己（它的 AGENTS.md 里有）。
     """
-    lines = [f"【买家】{chat_name}" + ("（群聊，发言人可能不止一个）" if is_group else "")]
-    lines.append("【最近对话】")
+    head = "微信那边来消息：" + (f"（群聊：{chat_name}）" if is_group else f"（{chat_name}）")
+    lines = [head, ""]
     for m in messages[-CONTEXT_LIMIT:]:
-        if m.get("side") == "me":
-            who = "店主"                        # salingo 代表的一方
-        elif is_group:
-            who = m.get("sender") or chat_name  # 群里按发言人标
-        else:
-            who = chat_name                     # 单聊就是买家
+        who = "我" if m.get("side") == "me" else (m.get("sender") or chat_name)
         text = (m.get("text") or "").replace("\n", " ")
         lines.append(f"{who}：{text}")
-    lines.append("")
-    lines.append("（最后一句是买家说的，需要回复。用店主的口吻，一两句话，不要解释）")
     return "\n".join(lines)
 
 
