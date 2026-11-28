@@ -1,14 +1,13 @@
 {
   "enabled": true,
-  "self_name": "dobadoo",
+  "self_name": "Dobadoo",
   "peer": "@dobadoo",
   "dm": [
     "泰运长临",
     "卷心菜"
   ],
   "groups": [
-    "在五和🏡",
-    "思清慧慧会养猫了"
+    "在五和🏡"
   ],
   "group_reply_probability": 0.33,
   "reply_when_mentioned": true,

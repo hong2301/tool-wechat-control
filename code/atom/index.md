@@ -106,6 +106,16 @@ wx_file.send_file(path)   点文件按钮(点位 send_file_button) → 文件选
 
 ## 踩过的坑（改这里之前看）
 
+- **Windows 的输入/光标/窗口 API 都是「per-Desktop」的，且不报错**。多 Desktop（我们的
+  `HiddenDesk`、系统的 Winlogon/屏保桌面）环境下，`GetCursorPos` / `GetForegroundWindow` /
+  `SendInput` 只对**调用线程所在的那个 Desktop** 生效：
+  - `GetCursorPos` 返回的不是「屏幕上你看到的鼠标」，而是你所在 Desktop 坐标系里的值，
+    可以是负数、可以完全对不上（实测 `dpi` 命令在 1920×1080 上报 `(-969, 504)`）
+  - `SendInput` 只注入到线程绑定的 Desktop（人在 HiddenDesk 时主桌面收不到真实键鼠）
+  - 都**不报错**，只是“没效果”或“数值离谱”
+
+  所以：任何涉及输入/光标/窗口的代码，先确认自己在哪个 Desktop（`desk.current_desktop()`），
+  不要拿这类 API 的读数当全局真理；诊断命令输出里也不要让用户拿它校验点位。
 - **找微信窗口必须按 PID 过滤**：只看标题含「微信」会误命中别的程序——比如打开本项目
   的 VS Code 标题就是「微信控制器 - Visual Studio Code」。`wx_process.main_window()`
   已经用 `pid_filter=pids()`，自己写探测时别再按标题裸找。
