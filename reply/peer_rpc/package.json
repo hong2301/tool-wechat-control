@@ -1,0 +1,18 @@
+{
+  "name": "peer-rpc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "同步给 remote-pi mesh 上的 peer 发消息并等待它的回复（直连 broker 本地 IPC，不占 agent 的 turn）",
+  "bin": {
+    "peer-rpc": "./peer-rpc.js"
+  },
+  "scripts": {
+    "list": "node peer-rpc.js --list",
+    "selftest": "node test/selftest.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": ["remote-pi", "mesh", "rpc", "agent", "broker"],
+  "license": "MIT"
+}

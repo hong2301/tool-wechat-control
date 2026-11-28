@@ -1,0 +1,156 @@
+# -*- coding: utf-8 -*-
+"""连 salingo（remote-pi mesh 上的 AI peer），同步拿一条回复。
+
+底层用克隆过来的 ``peer_rpc/peer-rpc.js``（Node），它是直连 broker 本地 IPC 的
+同步 RPC：一次调用拿到对方这一轮的回答，不占任何 agent 的 turn。
+
+    ask(text, context) → {"ok": bool, "text": str, "status": str, ...}
+
+salingo 的边界（来自任务说明，别指望它记住上下文）：
+- 只能收消息，不能主动 agent_send
+- 只在 ``C:\\Users\\jiang\\workspace\\salingo`` 里活动
+- 记忆是异步整理的，不是实时 → **一次对话的上下文必须由我们随消息传过去**
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from typing import Optional
+
+from code.common.logs import get_logger
+
+log = get_logger(__name__)
+
+# salingo 的 peer 地址。实际值带一层目录（…\\workspace\\salingo@salingo），
+# 优先环境变量，其次从 mesh 自动探测 @salingo 结尾的地址。
+SALINGO_ADDR = os.environ.get("WECHAT_REPLY_PEER",
+                              r"C:\Users\jiang\workspace\salingo@salingo")
+PEER_RPC_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "peer_rpc", "peer-rpc.js")
+DEFAULT_TIMEOUT_MS = 150_000
+
+
+def available() -> bool:
+    """node 和 peer-rpc.js 是否就绪。"""
+    if not os.path.isfile(PEER_RPC_JS):
+        return False
+    try:
+        subprocess.run(["node", "--version"], capture_output=True, timeout=10)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def list_peers(timeout_s: int = 20) -> list:
+    """列出当前 mesh 上的 peer 地址（排查 salingo 在不在）。"""
+    try:
+        r = subprocess.run(["node", PEER_RPC_JS, "--list"],
+                           capture_output=True, text=True, encoding="utf-8",
+                           timeout=timeout_s)
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("peer-rpc --list 失败: %s", e)
+        return []
+    for line in (r.stdout or "").splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                data = json.loads(line)
+                return data.get("peers") or []
+            except ValueError:
+                continue
+    # 纯文本输出：一行一个地址
+    return [x.strip() for x in (r.stdout or "").splitlines()
+            if x.strip() and not x.startswith("{")]
+
+
+def resolve_addr(addr: str = None) -> str:
+    """确认 salingo 地址：显式 > 环境变量 > mesh 自动探测 > 默认值。"""
+    if addr:
+        return addr
+    env = os.environ.get("WECHAT_REPLY_PEER")
+    if env:
+        return env
+    for p in list_peers():
+        if p.endswith("@salingo"):
+            return p
+    return SALINGO_ADDR
+
+
+def ask(text: str,
+        context: Optional[dict] = None,
+        addr: str = None,
+        timeout_ms: int = DEFAULT_TIMEOUT_MS,
+        probe: bool = True) -> dict:
+    """给 salingo 发一条消息并同步等回复。
+
+    Args:
+        text: 要问它的内容（微信消息 + 上下文摘要，我来拼）
+        context: 附加结构化上下文（会话名、是否群聊、最近几条历史）
+        addr: peer 地址，默认 ``SALINGO_ADDR``
+        timeout_ms: 等回复上限
+        probe: 先探测 peer 是否存在（省得白等超时）
+
+    Returns:
+        ``{"ok": True, "text": "...", "status": "ok", "elapsed_ms": n}``
+        ``{"ok": False, "status": "timeout|no_such_peer|error", ...}``
+    """
+    if not available():
+        return {"ok": False, "status": "error",
+                "error": f"peer-rpc 不可用（node 或 {PEER_RPC_JS} 缺失）"}
+
+    body = {"text": text, "via": "wechat-reply", "expect_reply": True}
+    if context:
+        body["context"] = context
+
+    cmd = ["node", PEER_RPC_JS, resolve_addr(addr),
+           "--json-body", json.dumps(body, ensure_ascii=False),
+           "--timeout", str(int(timeout_ms))]
+    if not probe:
+        cmd.append("--no-probe")
+
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace",
+                           timeout=timeout_ms / 1000 + 30)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "status": "timeout", "error": "peer-rpc 超时"}
+    except OSError as e:
+        return {"ok": False, "status": "error", "error": str(e)}
+
+    payload = None
+    for line in (r.stdout or "").splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                payload = json.loads(line)
+                break
+            except ValueError:
+                continue
+    if payload is None:
+        return {"ok": False, "status": "error",
+                "error": (r.stderr or r.stdout or "")[:400]}
+
+    status = payload.get("status")
+    if status != "ok":
+        return {"ok": False, "status": status,
+                "error": payload.get("error") or payload.get("hint") or "",
+                "peers": payload.get("peers"),
+                "elapsed_ms": payload.get("elapsed_ms")}
+
+    reply = payload.get("reply") or {}
+    reply_body = reply.get("body")
+    if isinstance(reply_body, dict):
+        reply_text = reply_body.get("text") or reply_body.get("content") or ""
+        if not reply_text:
+            reply_text = json.dumps(reply_body, ensure_ascii=False)
+    else:
+        reply_text = str(reply_body or "")
+
+    log.info("salingo 回复 %d 字（%.1fs）", len(reply_text),
+             (payload.get("elapsed_ms") or 0) / 1000)
+    return {"ok": True, "status": "ok", "text": reply_text,
+            "elapsed_ms": payload.get("elapsed_ms"),
+            "sent_id": payload.get("sent_id"),
+            "raw_body": reply_body}

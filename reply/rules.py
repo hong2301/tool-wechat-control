@@ -1,0 +1,146 @@
+# -*- coding: utf-8 -*-
+"""规则引擎：判断一条待回复会话「该不该自动回」。
+
+规则全部来自 ``rules.json``（可改，不硬编码）。判断顺序（命中即返回）：
+
+1. 开关关闭 / 会话在拉黑列表
+2. 会话名命中 ``skip_keywords``（公众号 / 系统通知 / 文件传输助手…）
+3. 群聊：``groups.enabled=false`` 一律跳过；``require_at`` 时要求最近消息 @我
+4. 最后一句是自己发的（``reply_if_last_is_me=false`` 时跳过）
+5. 消息太旧（``max_age_minutes``）
+6. 该会话每小时回复次数超限（``max_replies_per_hour``）
+7. 敏感内容（命中关键词 → ``log_only`` 只记录）
+
+    decide(chat_id, chat_name, is_group, messages, state, rules)
+        → {"reply": bool, "reason": str, "log_only": bool}
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import time
+from typing import Optional
+
+from code.common.logs import get_logger
+
+log = get_logger(__name__)
+
+DEFAULT_RULES_PATH = None  # None = 同目录 rules.json
+
+
+def rules_path() -> str:
+    import os
+    return DEFAULT_RULES_PATH or os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                              "rules.json")
+
+
+def load_rules(path: str = None) -> dict:
+    """读规则文件；读不到返回一份安全默认（全部跳过）。"""
+    path = path or rules_path()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError) as e:
+        log.warning("读取规则失败 %s: %s", path, e)
+        return {"enabled": False}
+
+
+def _last_msg(messages: list) -> Optional[dict]:
+    return messages[-1] if messages else None
+
+
+def _is_self(msg: dict, self_name: str) -> bool:
+    if not msg:
+        return False
+    if msg.get("side") == "me":
+        return True
+    return bool(self_name) and str(msg.get("sender") or "").strip() == self_name
+
+
+def _mentions_me(msg: dict, self_name: str) -> bool:
+    text = str((msg or {}).get("text") or "")
+    return bool(self_name) and (("@" + self_name) in text)
+
+
+def decide(chat_id: str, chat_name: str, is_group: bool,
+           messages: list, state: dict = None, rules: dict = None) -> dict:
+    """判断该不该回。
+
+    Args:
+        messages: 该会话最近的消息（时间升序，含 side/text/sender/timestamp）
+        state: ``{"last_reply_ts": ..., "replies_last_hour": [...]}``（可选）
+        rules: 规则 dict；省略时读 rules.json
+    """
+    rules = rules if rules is not None else load_rules()
+    state = state or {}
+    self_name = rules.get("self_name") or "salingo"
+
+    def _no(reason: str, log_only: bool = False):
+        return {"reply": False, "reason": reason, "log_only": log_only}
+
+    if not rules.get("enabled", True):
+        return _no("规则总开关关闭")
+
+    if not messages:
+        return _no("没有消息")
+
+    # 拉黑
+    if chat_id in (rules.get("skip_chat_ids") or []):
+        return _no(f"会话在拉黑列表: {chat_id}")
+    name = str(chat_name or "")
+    for kw in rules.get("skip_keywords") or []:
+        if kw and kw in name:
+            return _no(f"会话名命中跳过关键词「{kw}」")
+
+    last = _last_msg(messages)
+
+    # 白名单：只回列出的会话（chat_id 或显示名匹配）
+    wl = rules.get("whitelist") or {}
+    allowed = wl.get("chats") or []
+    if allowed:
+        if chat_id not in allowed and name not in allowed:
+            return _no("不在白名单")
+
+    # 私聊 / 群聊
+    if not is_group:
+        if not wl.get("dm_always_reply", True):
+            return _no("私聊不自动回")
+    else:
+        groups = wl.get("groups") or {}
+        at_me = _mentions_me(last, self_name)
+        if at_me and groups.get("reply_when_at", True):
+            pass                      # 被 @ → 必回
+        else:
+            prob = float(groups.get("reply_probability", 0) or 0)
+            if prob <= 0 or random.random() >= prob:
+                return _no(f"群聊概率未命中（{prob:.0%}）")
+
+    # 最后一句是不是自己
+    if _is_self(last, self_name) and not rules.get("reply_if_last_is_me", False):
+        return _no("最后一句是自己发的")
+
+    # 太旧
+    max_age = int(rules.get("max_age_minutes") or 10) * 60
+    ts = int(last.get("timestamp") or 0)
+    if ts and time.time() - ts > max_age:
+        return _no(f"消息已超过 {max_age // 60} 分钟")
+
+    # 频率限制
+    limit = int(rules.get("max_replies_per_hour") or 0)
+    if limit > 0:
+        recent = [t for t in (state.get("replies_last_hour") or [])
+                  if time.time() - int(t) < 3600]
+        if len(recent) >= limit:
+            return _no(f"该会话一小时已回 {len(recent)} 次（上限 {limit}）")
+
+    # 敏感内容
+    sens = rules.get("sensitive") or {}
+    if sens.get("enabled", True) and sens.get("action", "log_only") == "log_only":
+        text = str(last.get("text") or "")
+        for kw in sens.get("keywords") or []:
+            if kw and kw in text:
+                return _no(f"敏感内容命中「{kw}」（只记录不自动回）", log_only=True)
+
+    return {"reply": True, "reason": "通过全部规则", "log_only": False}

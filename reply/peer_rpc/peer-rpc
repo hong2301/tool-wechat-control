@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+# peer-rpc 的 POSIX 包装（Windows 用同目录的 peer-rpc.cmd）
+exec node "$(dirname "$0")/peer-rpc.js" "$@"
