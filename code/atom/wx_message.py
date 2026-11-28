@@ -405,3 +405,58 @@ def chat_table_index(decrypted_dir: str) -> List[dict]:
 def chat_id_from_table(db_path: str, table: str) -> Optional[str]:
     """单表 → 会话 id（反查失败返回 None）。"""
     return wx_source.chat_id_for_table(db_path, table)
+
+
+# ---------------------------------------------------------------------------
+# 监听用：只取时间窗口内的消息（轻量，不复用 chat 级缓存）
+# ---------------------------------------------------------------------------
+def poll_window(decrypted_dir: str, start_ts: int, end_ts: int = None,
+                wxid: str = None, name_map: dict = None,
+                parse_xml: bool = True, resolve_media: bool = False) -> List[dict]:
+    """取 ``[start_ts, end_ts]`` 内所有会话的消息（按时间升序）。
+
+    与 :func:`load_chat_messages` 的区别：
+
+    - 不按会话走，而是遍历所有分片的全部 ``Msg_*`` 表，SQL 直接按 ``create_time`` 过滤
+      （监听只关心最近几分钟，通常每个表只有几行）
+    - ``resolve_media=False`` 默认不解析媒体文件路径（监听用不到，省 IO）
+
+    Args:
+        name_map: ``{chat_id: 显示名}``，传进来可避免每条消息都查联系人库
+
+    Returns:
+        消息列表（字段同 :func:`load_chat_messages`），已按时间升序。
+    """
+    api = _msg_api()
+    name_map = name_map or {}
+    out: List[dict] = []
+
+    for sh in wx_source.shards(decrypted_dir):
+        conn = sqlite3.connect(sh["db_path"])
+        try:
+            mapping = api["load_name2id"](conn)
+            md5_to_id = {wx_source.md5_chat(u): u for u in mapping.values()}
+            for table in sh["chat_tables"]:
+                h = table[4:]
+                chat_id = md5_to_id.get(h) or md5_to_id.get(h.lower())                     or f"unknown_{h[:8]}"
+                is_group = chat_id.endswith("@chatroom")
+                try:
+                    sender_map = api["build_sender_map"](conn, table,
+                                                         own_wxid=wxid, chat_id=chat_id)
+                except sqlite3.Error:
+                    sender_map = {}
+                for row in _rows_from_shard(sh["db_path"], table, start_ts, end_ts, None):
+                    msg = api["row_to_message"](
+                        row, chat_id, decrypted_dir, parse_xml=parse_xml,
+                        sender_map=sender_map, own_wxid=wxid, name2id=mapping)
+                    _enrich(msg, chat_id, name_map.get(chat_id, chat_id), is_group,
+                            decrypted_dir, resolve_media=resolve_media)
+                    out.append(msg)
+        except sqlite3.Error:
+            continue
+        finally:
+            conn.close()
+
+    out.sort(key=lambda m: (m.get("timestamp") or 0, m.get("id") or 0))
+    log.debug("poll_window %s~%s: %d 条", start_ts, end_ts, len(out))
+    return out

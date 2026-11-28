@@ -25,6 +25,7 @@ from .f_contacts import list_contacts  # noqa: F401
 from .f_decrypt import decrypt_only  # noqa: F401
 from .f_info import info  # noqa: F401
 from .f_parse import parse_database  # noqa: F401
+from .f_monitor import monitor  # noqa: F401
 from .f_query import query_contact  # noqa: F401
 from .f_send import send_file_to, send_text_to, send_to  # noqa: F401
 from .f_status import status  # noqa: F401
@@ -42,4 +43,5 @@ __all__ = [
     "send_to",
     "send_text_to",
     "send_file_to",
+    "monitor",
 ]

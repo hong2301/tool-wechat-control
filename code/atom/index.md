@@ -12,7 +12,7 @@
 | `wx_decrypt.py` | `is_encrypted_db()` `decrypt_db()` `decrypt_tree()` `ensure_decrypted()` `default_out_dir()` | 解密 |
 | `wx_source.py` | `kind_of()` `shards()` `chat_tables()` `table_for_chat()` `name2id()` `chat_id_for_table()` `resolve_dir()` `resolve_default()` `overview()` `inspect()` | 库结构 / 定位明文目录 |
 | `wx_contact.py` | `contacts()` `chats()` `find_chats()` `resolve_name()` `group_members()` `infer_own_wxid()` | 联系人 / 会话 / 群成员 |
-| `wx_message.py` | `load_chat_messages()` `parse_chat()` `chat_table_index()` `compose_text()` `resolve_media_path()` | 解析消息 |
+| `wx_message.py` | `load_chat_messages()` `parse_chat()` `chat_table_index()` `poll_window()` `compose_text()` `resolve_media_path()` | 解析消息 / 监听取窗口 |
 | `desk.py` | `find_wechat()` `windows()` `switch()` `launch_on()` `rect()` `client_origin()` `screen_to_client()` `move_window()` | 独立桌面（HiddenDesk） |
 | `wx_input.py` | `click()` `clear()` `type_text()` `press_enter()` `select_all()` `press_key()` | 窗口消息输入原语 |
 | `wx_window.py` | `init_window()` | 窗口初始化（启动/登录/单窗口/右半屏） |

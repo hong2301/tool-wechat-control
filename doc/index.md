@@ -245,7 +245,30 @@ python code/cli.py send --contact 张三 --text "资料发你了" --file "D:/pat
 失败时 `data.steps` 里能看到卡在哪一步。文件发送失败（路径无效/文件不存在）
 返回 `ERR_FILE_SEND_FAILED`，会自动关掉文件选择器。
 
-## 9. `backup()` — 解密（一般不需要手动调）
+## 9. `monitor()` — 常驻监听新消息
+
+**场景**：后台常驻，维护「当天全部消息」的待回复 CSV。
+
+```bash
+python code/cli.py monitor                     # 默认：每 300s 跑一轮，每轮取 300s 窗口
+python code/cli.py monitor --interval 60 --window 300
+python code/cli.py monitor --once              # 只跑一轮（测试）
+python code/cli.py monitor --no-backfill       # 不回溯当天，只从当前开始
+```
+
+| 参数 | 说明 |
+|---|---|
+| `interval` | 轮询间隔秒（默认 300，最小 5） |
+| `window` | 每轮解析的时间窗口秒（默认 300，最小 10） |
+| `out_path` | CSV 路径（默认 `data/pending_reply.csv`） |
+| `once` | 只跑一轮 |
+| `backfill_today` | 启动时回溯当天 00:00 到现在（默认 True） |
+
+输出 CSV 列：`time, name, content`；`name` 群聊为 `群名/发言人`，单聊为对方名，自己为 `我`。
+
+低开销：SQL 按 `create_time` 过滤 + 源库没变不解密 + 不解析媒体 + `msg_id` 去重。
+
+## 10. `backup()` — 解密（一般不需要手动调）
 
 同一功能的变体：`decrypt_only()` —— 只解密，**不**从微信进程提取密钥。
 

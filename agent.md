@@ -24,7 +24,7 @@ log/             运行日志（自动创建）
 ```
 status  info  list_chats  list_contacts  chat_detail
 parse_database  query_contact  backup  decrypt_only
-send_to
+send_to  monitor
 ```
 
 ### `status()` — 状态总览
@@ -131,6 +131,21 @@ python code/cli.py send --contact 张三 --text "资料发你了" --file "D:/pat
 原子函数：`wx_window` / `wx_chat` / `wx_reply` / `wx_file`（`code/atom/`）。
 
 文件发送失败（路径无效/文件不存在）返回 `ERR_FILE_SEND_FAILED`，会自动关掉文件选择器。
+
+### `monitor()` — 常驻监听新消息
+
+**场景**：后台常驻，把当天所有消息整理成待回复列表（CSV），给 AI/人回复用。
+
+```bash
+python code/cli.py monitor                     # 每 5 分钟解析最近 5 分钟
+python code/cli.py monitor --interval 60       # 每 1 分钟
+python code/cli.py monitor --once              # 只跑一轮（测试）
+```
+
+- 输出：`data/pending_reply.csv`，列 `time, name, content`
+- `name`：群聊是 `群名/发言人`，单聊是对方名，自己发的是 `我`
+- 低开销：只查时间窗口内的行；源库没变不解密；不解析媒体
+- 首轮会回溯当天 00:00 到现在，之后增量；跨天自动清空
 
 ### `backup()` / `decrypt_only()` — 解密（一般不用手动调）
 

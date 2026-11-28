@@ -13,6 +13,7 @@
 | `f_parse.py` | `parse_database(...)` | 解析消息（核心） |
 | `f_query.py` | `query_contact(contact, ...)` | 按联系人解析 |
 | `f_send.py` | `send_to(contact, text=None, file_path=None)` | 给联系人/群聊发文本或文件（隐藏桌面） |
+| `f_monitor.py` | `monitor(interval=300, window=300)` | 常驻监听新消息 → `data/pending_reply.csv` |
 | `f_backup.py` | `backup(...)` | 解密（缺密钥自动提取） |
 | `f_decrypt.py` | `decrypt_only(...)` | 只解密（不碰微信进程） |
 
@@ -30,6 +31,7 @@ parse_database ─> resolve ──> timerange ──> find_chats / chat_table_in
                ─> wx_message.parse_chat ──> output.write_records
 query_contact  ─> parse_database(chat=contact)
 send_to       ─> wx_window.init_window ─> wx_chat.load_chat ─> wx_reply.send_text / wx_file.send_file
+monitor       ─> wx_source.resolve_default ─> wx_message.poll_window ─> pending_reply.csv
 backup      ──> wx_data_dir.resolve ──> wx_key.ensure ──> wx_decrypt.decrypt_tree
 decrypt_only ─> backup(auto_extract_key=False)
 ```
