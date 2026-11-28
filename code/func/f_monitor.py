@@ -215,7 +215,20 @@ def monitor(interval: int = DEFAULT_INTERVAL,
         return r
     decrypted = r["data"]["decrypted_dir"]
 
-    chats = {c["username"]: c["display_name"] for c in wx_contact.chats(decrypted)}
+    # 会话列表只是一部分账号有；用联系人/群名补全，否则 chat_name 会退化成 wxid
+    chats = {}
+    try:
+        for c in wx_contact.contacts(decrypted):
+            if c.get("wxid"):
+                chats[c["wxid"]] = c.get("display_name") or c["wxid"]
+    except Exception:
+        log.warning("读取联系人表失败，chat_name 可能退化为 wxid")
+    try:
+        for c in wx_contact.chats(decrypted):
+            if c.get("username"):
+                chats[c["username"]] = c.get("display_name") or c["username"]
+    except Exception:
+        log.warning("读取会话列表失败")
     wxid = wx_contact.infer_own_wxid(decrypted)
 
     src_db = ""

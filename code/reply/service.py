@@ -203,11 +203,24 @@ def reply_once(dry_run: bool = False,
 
         last_ts = int(item.get("last_ts") or 0)
         if _already_handled(chat_id, last_ts):
+            # 处理过也要把它取走：monitor 在时间窗口内会持续把这条消息写回
+            # pending，不清理就会每轮空转（日志刷屏、pending 永不消失）。
+            mark_replying(chat_id)
+            mark_done(chat_id)
             skipped.append({"chat_id": chat_id, "chat_name": chat_name,
                             "reason": "这条消息已经处理过"})
+            log.info("跳过 %s：这条消息已经处理过", chat_name)
             continue
 
         messages = _recent_messages(chat_id)
+        if not messages:
+            # 拿不到上下文（消息还没落库）——同样要取走，等下一轮新消息再进
+            mark_replying(chat_id)
+            mark_done(chat_id)
+            skipped.append({"chat_id": chat_id, "chat_name": chat_name,
+                            "reason": "取不到上下文"})
+            log.info("跳过 %s：取不到上下文", chat_name)
+            continue
         decision = rules_mod.decide(chat_id, chat_name, is_group, messages,
                                     state=item, rules=rules)
         if not decision["reply"]:
