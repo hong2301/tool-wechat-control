@@ -68,11 +68,11 @@ def _already_handled(chat_id: str, last_ts: int) -> bool:
     return bool(last_ts) and last_ts <= done
 
 
-def _delayed_done(chat_id: str, delay: float) -> None:
+def _delayed_done(chat_id: str, delay: float, last_ts: int = 0) -> None:
     """延迟把会话从 replying 拿出来（等我的回复进库）。"""
     time.sleep(delay)
     try:
-        mark_done(chat_id)
+        mark_done(chat_id, last_ts=last_ts)
         log.info("回复落库后移出 replying: %s", chat_id)
     except Exception:
         log.exception("mark_done 失败 %s", chat_id)
@@ -206,7 +206,7 @@ def reply_once(dry_run: bool = False,
             # 处理过也要把它取走：monitor 在时间窗口内会持续把这条消息写回
             # pending，不清理就会每轮空转（日志刷屏、pending 永不消失）。
             mark_replying(chat_id)
-            mark_done(chat_id)
+            mark_done(chat_id, last_ts=last_ts)
             skipped.append({"chat_id": chat_id, "chat_name": chat_name,
                             "reason": "这条消息已经处理过"})
             log.info("跳过 %s：这条消息已经处理过", chat_name)
@@ -216,7 +216,7 @@ def reply_once(dry_run: bool = False,
         if not messages:
             # 拿不到上下文（消息还没落库）——同样要取走，等下一轮新消息再进
             mark_replying(chat_id)
-            mark_done(chat_id)
+            mark_done(chat_id, last_ts=last_ts)
             skipped.append({"chat_id": chat_id, "chat_name": chat_name,
                             "reason": "取不到上下文"})
             log.info("跳过 %s：取不到上下文", chat_name)
@@ -227,7 +227,7 @@ def reply_once(dry_run: bool = False,
             # 跳过也要「取走」（mark_replying -> mark_done），否则群聊概率会
             # 每轮重抽、日志刷屏。下一轮有新消息时会重新进入 pending。
             mark_replying(chat_id)
-            mark_done(chat_id)
+            mark_done(chat_id, last_ts=last_ts)
             _mark_handled(chat_id, last_ts)
             log.info("跳过 %s：%s", chat_name, decision["reason"])
             skipped.append({"chat_id": chat_id, "chat_name": chat_name,
@@ -290,7 +290,7 @@ def reply_once(dry_run: bool = False,
                 threading.Thread(target=_delayed_done,
                                  args=(chat_id, delay), daemon=True).start()
             else:
-                mark_done(chat_id)
+                mark_done(chat_id, last_ts=last_ts)
             time.sleep(0.2)
 
     return {"ok": True,

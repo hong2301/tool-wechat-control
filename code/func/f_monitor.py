@@ -123,11 +123,12 @@ def _load_state(path: str) -> dict:
             if isinstance(data, dict):
                 data.setdefault("pending", {})
                 data.setdefault("replying", {})
+                data.setdefault("done", {})
                 return data
             break
         except (OSError, ValueError):
             time.sleep(0.05)
-    return {"pending": {}, "replying": {}}
+    return {"pending": {}, "replying": {}, "done": {}}
 
 
 def _save_state(path: str, state: dict) -> None:
@@ -297,6 +298,13 @@ def monitor(interval: int = DEFAULT_INTERVAL,
                             # 最后一句是我 —— 不需要回复（从待回复里拿掉）
                             state["pending"].pop(cid, None)
                             continue
+                        # reply 已经处理过这条消息（回过或按规则跳过）→ 不再写回
+                        # pending。否则 monitor 在时间窗口内每秒都会把它加回来，
+                        # reply 每轮清掉、monitor 每秒加回，形成空转死循环。
+                        if meta["last_ts"] and meta["last_ts"] <= int(
+                                (state.get("done") or {}).get(cid) or 0):
+                            state["pending"].pop(cid, None)
+                            continue
                         # 对方最后说话 → 待回复（保留首次进入时间）
                         old = state["pending"].get(cid) or {}
                         meta["since"] = old.get("since") or now
@@ -387,11 +395,21 @@ def mark_replying(chat_id: str, state_path: str = None) -> bool:
     return True
 
 
-def mark_done(chat_id: str, state_path: str = None) -> bool:
-    """回复完成：从 replying 移除（之后有新消息会重新进 pending）。"""
+def mark_done(chat_id: str, state_path: str = None, last_ts: int = None) -> bool:
+    """回复完成：从 replying 移除，并记下「处理到哪条消息」。
+
+    ``last_ts`` 写进 ``state["done"]``：monitor 之后看到同一会话的最后一条消息
+    时间戳 <= 这个值，就不会再把它写回 pending（避免秒级空转）。
+    """
     from ..common.paths import data_dir
     state_path = state_path or os.path.join(data_dir(), "reply_state.json")
     state = _load_state(state_path)
     existed = state["replying"].pop(chat_id, None) is not None
+    if last_ts:
+        done = state.setdefault("done", {})
+        done[chat_id] = max(int(last_ts), int(done.get(chat_id) or 0))
+        if len(done) > 500:                       # 防止无限增长
+            for k in sorted(done, key=lambda x: done[x])[:len(done) - 500]:
+                done.pop(k, None)
     _save_state(state_path, state)
     return existed
