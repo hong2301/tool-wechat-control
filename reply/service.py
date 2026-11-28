@@ -18,6 +18,8 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
 import time
 from typing import Optional
 
@@ -30,6 +32,58 @@ from . import client, rules as rules_mod
 log = get_logger(__name__)
 
 CONTEXT_LIMIT = 12          # 送给 salingo 的最近消息条数
+REPLY_SETTLE_S = 12         # 回复发送后保持 replying 的秒数（等微信 checkpoint）
+
+
+# ---------------------------------------------------------------------------
+# 已回复记录：防止「刚回复的消息还没进库 → 监听重新入列 → 再回一次」
+# 存 data/reply_handled.json（独立文件，不和监听的 reply_state.json 抢）
+# ---------------------------------------------------------------------------
+def _state_path() -> str:
+    from code.common.paths import data_dir
+    # 独立文件：reply_state.json 由监听进程独占（每秒读写），
+    # 共用会互相覆盖 last_replied，导致重复回复。
+    return os.path.join(data_dir(), "reply_handled.json")
+
+
+def _read_state() -> dict:
+    try:
+        with open(_state_path(), "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_state(state: dict) -> None:
+    try:
+        with open(_state_path(), "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+
+def _already_handled(chat_id: str, last_ts: int) -> bool:
+    st = _read_state()
+    done = int((st.get("last_replied") or {}).get(chat_id, 0))
+    return bool(last_ts) and last_ts <= done
+
+
+def _delayed_done(chat_id: str, delay: float) -> None:
+    """延迟把会话从 replying 拿出来（等我的回复进库）。"""
+    time.sleep(delay)
+    try:
+        mark_done(chat_id)
+        log.info("回复落库后移出 replying: %s", chat_id)
+    except Exception:
+        log.exception("mark_done 失败 %s", chat_id)
+
+
+def _mark_handled(chat_id: str, last_ts: int) -> None:
+    if not last_ts:
+        return
+    st = _read_state()
+    st.setdefault("last_replied", {})[chat_id] = int(last_ts)
+    _write_state(st)
 
 
 def _recent_messages(chat_id: str, limit: int = CONTEXT_LIMIT) -> list:
@@ -76,7 +130,7 @@ def _context(chat_name: str, is_group: bool, messages: list) -> dict:
     }
 
 
-def reply_loop(interval: int = 5,
+def reply_loop(interval: int = 1,
                stop_event=None,
                **kwargs) -> dict:
     """常驻回复循环：每 ``interval`` 秒跑一次 :func:`reply_once`。
@@ -146,6 +200,12 @@ def reply_once(dry_run: bool = False,
         chat_name = item.get("chat_name") or chat_id
         is_group = chat_id.endswith("@chatroom")
 
+        last_ts = int(item.get("last_ts") or 0)
+        if _already_handled(chat_id, last_ts):
+            skipped.append({"chat_id": chat_id, "chat_name": chat_name,
+                            "reason": "这条消息已经处理过"})
+            continue
+
         messages = _recent_messages(chat_id)
         decision = rules_mod.decide(chat_id, chat_name, is_group, messages,
                                     state=item, rules=rules)
@@ -154,6 +214,7 @@ def reply_once(dry_run: bool = False,
             # 每轮重抽、日志刷屏。下一轮有新消息时会重新进入 pending。
             mark_replying(chat_id)
             mark_done(chat_id)
+            _mark_handled(chat_id, last_ts)
             log.info("跳过 %s：%s", chat_name, decision["reason"])
             skipped.append({"chat_id": chat_id, "chat_name": chat_name,
                             "reason": decision["reason"],
@@ -162,6 +223,7 @@ def reply_once(dry_run: bool = False,
 
         # 标记回复中（避免下一轮重复处理）
         mark_replying(chat_id)
+        sent_ok = False
         try:
             prompt = _build_prompt(chat_name, is_group, messages)
             ctx = _context(chat_name, is_group, messages)
@@ -191,8 +253,9 @@ def reply_once(dry_run: bool = False,
                 continue
 
             sent = send_text_to(chat_name, reply_text)
+            sent_ok = bool(sent["ok"])
             handled.append({"chat_id": chat_id, "chat_name": chat_name,
-                            "ok": sent["ok"], "code": sent["code"],
+                            "ok": sent_ok, "code": sent["code"],
                             "reply": reply_text,
                             "message": sent["message"]})
             log.info("已回复 %s：%s", chat_name,
@@ -203,8 +266,16 @@ def reply_once(dry_run: bool = False,
                             "ok": False, "status": "exception",
                             "error": f"{type(e).__name__}: {e}"})
         finally:
-            # 成功/失败都拿出来：失败的下一轮会重新进 pending
-            mark_done(chat_id)
+            # 记录已处理，防止「回复还没进库 -> 监听重新入列 -> 再回一次」
+            _mark_handled(chat_id, last_ts)
+            # 延迟放回：发送成功后要等微信 checkpoint（约 10s），期间保持
+            # replying，监听会跳过它，不会重复入 pending。
+            delay = REPLY_SETTLE_S if sent_ok else 0
+            if delay:
+                threading.Thread(target=_delayed_done,
+                                 args=(chat_id, delay), daemon=True).start()
+            else:
+                mark_done(chat_id)
             time.sleep(0.2)
 
     return {"ok": True,

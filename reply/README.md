@@ -55,11 +55,23 @@ python -c "from reply.service import reply_once; print(reply_once(dry_run=True))
 `service` 对每个会话统一走：
 
 ```
-list_pending() → mark_replying()（取出）→ 规则/回复 → mark_done()（放回池子）
+list_pending() → mark_replying()（取出，进「回复中」）
+              → 规则判断 / 调 salingo / 发回微信
+              → 成功后**保持 replying 12 秒**（等微信 checkpoint）
+              → mark_done()
 ```
 
-**成功、失败、规则跳过都调 `mark_done`**：把会话从 `replying` 拿出来。
-下一轮监听如果对方又发消息，会重新进入 `pending`，不会漏也不会重复抽签。
+**为什么要保持 12 秒**：微信发出去的消息要 ~10 秒才落库。如果立刻 `mark_done`，
+监听看到「最后一句还是对方」会重新入 `pending`，就会重复回复。
+
+**双重去重**：
+
+1. `reply_handled.json` 记录每个会话已处理的 `last_ts`（独立文件，不和监听的
+   `reply_state.json` 抢，避免两个进程读写竞态）
+2. 发送后保持 `replying`，监听直接跳过
+
+失败/规则跳过：立即 `mark_done`（不占着列表），`handled` 也会记 `last_ts`，
+防止每轮重复判断。
 
 ## salingo 的边界（别指望）
 
