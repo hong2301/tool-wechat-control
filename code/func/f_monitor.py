@@ -265,7 +265,11 @@ def monitor(interval: int = DEFAULT_INTERVAL,
                 # （pending/replying 仍以 monitor 内存为准）。
                 try:
                     _fresh = _load_state(state_path)
-                    state["done"] = _fresh.get("done") or {}
+                    # done 由 reply 写，pending/replying 由 reply 增删 —— 三段都
+                    # 要以文件为准，否则 monitor 每轮 _save_state 会把 reply 的
+                    # 清理覆盖回旧值（pending 永远清不掉、reply 每秒重读同一批）。
+                    for _k in ("pending", "replying", "done"):
+                        state[_k] = _fresh.get(_k) or {}
                 except Exception:
                     pass
 
