@@ -31,6 +31,8 @@ from . import client, rules as rules_mod
 
 log = get_logger(__name__)
 
+MAX_SEND_RETRIES = 3        # 发送失败最多重试几次
+RETRY_DELAY_SEC = 30        # 失败后隔多久再试（避免每秒狂调 AI）
 CONTEXT_LIMIT = 12          # 送给 salingo 的最近消息条数
 REPLY_SETTLE_S = 12         # 回复发送后保持 replying 的秒数（等微信 checkpoint）
 
@@ -76,6 +78,37 @@ def _delayed_done(chat_id: str, delay: float, last_ts: int = 0) -> None:
         log.info("回复落库后移出 replying: %s", chat_id)
     except Exception:
         log.exception("mark_done 失败 %s", chat_id)
+
+
+def _retry_info(chat_id: str) -> dict:
+    st = _read_state()
+    return dict((st.get("retry") or {}).get(chat_id) or {})
+
+
+def _bump_retry(chat_id: str) -> int:
+    """失败 +1，并记下次可重试时间。返回累计失败次数。"""
+    st = _read_state()
+    retry = st.setdefault("retry", {})
+    info = dict(retry.get(chat_id) or {})
+    n = int(info.get("n") or 0) + 1
+    info["n"] = n
+    info["next_at"] = int(time.time()) + RETRY_DELAY_SEC
+    retry[chat_id] = info
+    _write_state(st)
+    return n
+
+
+def _clear_retry(chat_id: str) -> None:
+    st = _read_state()
+    retry = st.get("retry") or {}
+    if chat_id in retry:
+        retry.pop(chat_id, None)
+        _write_state(st)
+
+
+def _retry_blocked(chat_id: str) -> bool:
+    info = _retry_info(chat_id)
+    return int(info.get("next_at") or 0) > int(time.time())
 
 
 def _mark_handled(chat_id: str, last_ts: int) -> None:
@@ -214,6 +247,9 @@ def reply_once(dry_run: bool = False,
         is_group = chat_id.endswith("@chatroom")
 
         last_ts = int(item.get("last_ts") or 0)
+        if _retry_blocked(chat_id):
+            # 上次发送失败，还没到重试时间 —— 静默等（不打日志，避免每秒刷屏）
+            continue
         if _already_handled(chat_id, last_ts):
             # 处理过也要把它取走：monitor 在时间窗口内会持续把这条消息写回
             # pending，不清理就会每轮空转（日志刷屏、pending 永不消失）。
@@ -272,6 +308,7 @@ def reply_once(dry_run: bool = False,
                 continue
 
             if dry_run:
+                sent_ok = True          # dry-run 不算失败，别进重试
                 log.info("[dry-run] 回复 %s：%s", chat_name, reply_text)
                 handled.append({"chat_id": chat_id, "chat_name": chat_name,
                                 "ok": True, "dry_run": True,
@@ -292,17 +329,27 @@ def reply_once(dry_run: bool = False,
                             "ok": False, "status": "exception",
                             "error": f"{type(e).__name__}: {e}"})
         finally:
-            # 记录已处理，防止「回复还没进库 -> 监听重新入列 -> 再回一次」
-            _mark_handled(chat_id, last_ts)
-            # 延迟放回：发送成功后要等微信 checkpoint（约 10s），期间保持
-            # replying，监听会跳过它，不会重复入 pending。
             settle = int(rules.get("reply_settle_seconds") or REPLY_SETTLE_S)
-            delay = settle if sent_ok else 0
-            if delay:
+            if sent_ok:
+                # 只有真发出去才推进 done / 记 handled —— 否则这条消息会被
+                # _already_handled 永久跳过（发送失败也推进 = 静默丢消息）。
+                _mark_handled(chat_id, last_ts)
+                _clear_retry(chat_id)
                 threading.Thread(target=_delayed_done,
-                                 args=(chat_id, delay), daemon=True).start()
+                                 args=(chat_id, settle, last_ts), daemon=True).start()
             else:
-                mark_done(chat_id, last_ts=last_ts)
+                n = _bump_retry(chat_id)
+                if n >= MAX_SEND_RETRIES:
+                    # 连续失败到达上限：放弃重试，但要留痕（不能静默丢）
+                    log.warning("放弃 %s：连续 %d 次发送失败，这条消息不再重试",
+                                chat_name, n)
+                    _mark_handled(chat_id, last_ts)
+                    mark_done(chat_id, last_ts=last_ts)
+                else:
+                    log.warning("发送失败 %s（第 %d/%d 次），%d 秒后重试",
+                                chat_name, n, MAX_SEND_RETRIES, RETRY_DELAY_SEC)
+                    # 不推进 done：只把 replying 清掉，下一轮还会进待回复
+                    mark_done(chat_id)
             time.sleep(0.2)
 
     return {"ok": True,
