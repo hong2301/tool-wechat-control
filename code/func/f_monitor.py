@@ -276,6 +276,10 @@ def monitor(interval: int = DEFAULT_INTERVAL,
                         if cid in state["replying"]:
                             state["replying"][cid].update(meta)
                             continue
+                        # 系统消息（入群提示/撤回/拍一拍等）不算「对方说话」，
+                        # 否则会进待回复 → 回一句「你已加入群聊」这种
+                        if last.get("side") == "system":
+                            continue
                         if _is_self(last, self_name):
                             # 最后一句是我 —— 不需要回复（从待回复里拿掉）
                             state["pending"].pop(cid, None)
