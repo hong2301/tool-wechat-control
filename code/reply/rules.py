@@ -54,11 +54,15 @@ def _last_msg(messages: list) -> Optional[dict]:
 
 
 def _is_self(msg: dict, self_name: str) -> bool:
+    """这条消息是不是我自己发的（与 f_monitor._is_self 保持一致）。"""
     if not msg:
         return False
     if msg.get("side") == "me":
         return True
-    return bool(self_name) and str(msg.get("sender") or "").strip() == self_name
+    sender = str(msg.get("sender") or "").strip()
+    if not self_name:
+        return False
+    return sender.casefold() == str(self_name).strip().casefold()
 
 
 def _in_list(chat_id: str, name: str, items: list) -> bool:

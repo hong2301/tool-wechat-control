@@ -127,8 +127,9 @@ def target_of(addr: str = None) -> str:
         cfg = load_reply_config()
         if cfg.get("peer"):
             return cfg["peer"]
-        self_name = cfg.get("self_name") or "salingo"
-        return "@" + self_name
+        # 注意：self_name 是**微信昵称**，不是 mesh 上的 agent 名（两者不同名），
+        # 不能拿它拼 @ 地址；没配 peer 就用默认目标。
+        return DEFAULT_TARGET
     except Exception:
         return DEFAULT_TARGET
 

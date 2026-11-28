@@ -347,7 +347,7 @@ def create_app():
             stop = threading.Event()
             interval = int(body.get("interval") or 1)
             window = int(body.get("window") or 300)
-            self_name = body.get("self_name") or "salingo"
+            self_name = body.get("self_name") or None   # None = monitor 自己读配置
             ttl = int(body.get("ttl") or 600)
 
             def _run():
