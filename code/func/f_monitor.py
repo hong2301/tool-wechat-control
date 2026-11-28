@@ -28,15 +28,17 @@ import os
 import time
 from datetime import datetime
 
-from ..atom import wx_contact, wx_message, wx_source
+from ..atom import wx_contact, wx_data_dir, wx_decrypt, wx_message, wx_source
 from ..common.logs import get_logger
 from ..common.result import ok
 
 log = get_logger(__name__)
 
-DEFAULT_INTERVAL = 300      # 轮询间隔（秒）
-DEFAULT_WINDOW = 300        # 每轮解析的时间窗口（秒）
+DEFAULT_INTERVAL = 1        # 轮询间隔（秒）——每秒检查一次
+DEFAULT_WINDOW = 300        # 每轮解析的时间窗口（秒）——最近 5 分钟
 CSV_COLUMNS = ["time", "name", "content"]
+INDEX_COLUMNS = ["time", "chat", "name", "content"]
+INDEX_NAME = "_index.csv"      # 按时间倒序的总览（最新在前）
 
 
 # ---------------------------------------------------------------------------
@@ -83,6 +85,29 @@ def _write_csv(rows: list, path: str) -> None:
     os.replace(tmp, path)
 
 
+def _write_index(groups: dict, chats: dict, path: str) -> None:
+    """总览：当天全部消息按时间倒序（最新在前），带会话名。"""
+    rows = []
+    for chat_id, items in groups.items():
+        chat_name = chats.get(chat_id) or (items[0].get("chat_name") if items else "") or chat_id
+        for m in items:
+            rows.append({
+                "time": m.get("time") or "",
+                "chat": chat_name,
+                "name": _display_name(m),
+                "content": (m.get("text") or "").replace("\r", " "),
+            })
+    rows.sort(key=lambda r: r["time"] or "", reverse=True)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=INDEX_COLUMNS, extrasaction="ignore")
+        w.writeheader()
+        for r in rows:
+            w.writerow(r)
+    os.replace(tmp, path)
+
+
 def _chat_csv_path(out_dir: str, chat_id: str, chat_name: str, used: dict) -> str:
     """一个会话一个 CSV；重名时加 chat_id 前 6 位。"""
     base = _safe_name(chat_name, chat_id[:12])
@@ -117,7 +142,7 @@ def monitor(interval: int = DEFAULT_INTERVAL,
     Returns:
         data = ``{out_dir, files, chats, rounds, total, today}``
     """
-    interval = max(5, int(interval))
+    interval = max(1, int(interval))
     window = max(10, int(window))
 
     r = wx_source.resolve_default()
@@ -127,6 +152,14 @@ def monitor(interval: int = DEFAULT_INTERVAL,
 
     chats = {c["username"]: c["display_name"] for c in wx_contact.chats(decrypted)}
     wxid = wx_contact.infer_own_wxid(decrypted)
+
+    src_db = ""
+    try:
+        d = wx_data_dir.resolve()
+        if d["ok"]:
+            src_db = d["data"]["db_path"]
+    except Exception:
+        pass
 
     if out_dir is None:
         from ..common.paths import data_dir
@@ -150,11 +183,11 @@ def monitor(interval: int = DEFAULT_INTERVAL,
              datetime.fromtimestamp(cursor).strftime("%Y-%m-%d %H:%M:%S"),
              backfill_today)
 
+    last_src_mtime = -1.0
+    first = True
+
     try:
         while True:
-            r = wx_source.resolve_default()
-            if r["ok"]:
-                decrypted = r["data"]["decrypted_dir"]
             now = int(time.time())
 
             today = _date_str(now)
@@ -166,34 +199,58 @@ def monitor(interval: int = DEFAULT_INTERVAL,
                 seen.clear()
                 groups.clear()
 
-            start = max(day_start, min(cursor - 2, now - window))
-            msgs = wx_message.poll_window(decrypted, start, now,
-                                          wxid=wxid, name_map=chats,
-                                          resolve_media=False)
+            # 每秒只做一次 stat：源库没变化就不必扫 SQL
+            src_mtime = wx_decrypt._max_mtime(os.path.join(src_db, "message")) if src_db else 0.0
+            changed = first or src_mtime != last_src_mtime
 
-            fresh = [m for m in msgs if m["msg_id"] not in seen]
-            for m in fresh:
-                seen.add(m["msg_id"])
-                groups.setdefault(m["chat_id"], []).append(m)
+            fresh = []
+            if changed:
+                r = wx_source.resolve_default()
+                if r["ok"]:
+                    decrypted = r["data"]["decrypted_dir"]
+                # 首轮：回溯当天 00:00 到现在；之后只取增量
+                # `now - window` 是兜底（进程卡住/落后时最多回看 5 分钟）
+                if first and backfill_today:
+                    start = day_start
+                else:
+                    start = max(day_start, cursor - 2, now - window)
+                msgs = wx_message.poll_window(decrypted, start, now,
+                                              wxid=wxid, name_map=chats,
+                                              resolve_media=False)
+                fresh = [m for m in msgs if m["msg_id"] not in seen]
+                for m in fresh:
+                    seen.add(m["msg_id"])
+                    groups.setdefault(m["chat_id"], []).append(m)
+                last_src_mtime = src_mtime
+                first = False
+
+                # 只重写有变化的会话文件
+                dirty = set(m["chat_id"] for m in fresh)
+                used = {}
+                files = []
+                for chat_id in sorted(dirty):
+                    items = groups.get(chat_id) or []
+                    if not items:
+                        continue
+                    items.sort(key=lambda m: (m.get("timestamp") or 0, m.get("id") or 0))
+                    chat_name = chats.get(chat_id) or items[0].get("chat_name") or chat_id
+                    path = _chat_csv_path(out_dir, chat_id, chat_name, used)
+                    _write_csv(items, path)
+                    files.append(path)
+
+                # 总览（按时间倒序）——文件列表里的第一个，最新消息在最上面
+                index_path = os.path.join(out_dir, INDEX_NAME)
+                _write_index(groups, chats, index_path)
+                files.insert(0, index_path)
+
+                if fresh and on_new:
+                    try:
+                        on_new(fresh)
+                    except Exception:
+                        log.exception("on_new 回调异常")
+
             last_new = len(fresh)
             total += last_new
-
-            # 每个会话一个 CSV（当天全部消息，时间升序）
-            used = {}
-            files = []
-            for chat_id, items in groups.items():
-                items.sort(key=lambda m: (m.get("timestamp") or 0, m.get("id") or 0))
-                chat_name = chats.get(chat_id) or items[0].get("chat_name") or chat_id
-                path = _chat_csv_path(out_dir, chat_id, chat_name, used)
-                _write_csv(items, path)
-                files.append(path)
-
-            if fresh and on_new:
-                try:
-                    on_new(fresh)
-                except Exception:
-                    log.exception("on_new 回调异常")
-
             cursor = now
             rounds += 1
             info = {"round": rounds, "new": last_new, "today": len(seen),

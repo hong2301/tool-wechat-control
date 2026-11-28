@@ -120,8 +120,14 @@ def decrypt_tree(db_storage: str, out_dir: str, skip_existing: bool = True,
         if on_progress:
             on_progress(f"{rel}", i / total)
         if skip_existing and os.path.isfile(dst) and not is_encrypted_db(dst):
-            stats["skipped"] += 1
-            continue
+            # 源比目标新才重解（监听场景：微信每 ~10s checkpoint 一次，
+            # 只重解变化的那几个库，避免每次全量 20 个库重解）
+            try:
+                if os.path.getmtime(src) <= os.path.getmtime(dst) + 0.5:
+                    stats["skipped"] += 1
+                    continue
+            except OSError:
+                pass
         if not is_encrypted_db(src):
             r = decrypt_db(src, dst)
             stats["copied" if r["ok"] else "failed"] += 1 if r["ok"] else 0
@@ -216,8 +222,7 @@ def ensure_decrypted(db_storage: str, out_dir: str = None, force: bool = False,
 
     out = out_dir or default_out_dir(info["db_path"])
     if not force and os.path.isdir(out) and needs_refresh(info["db_path"], out):
-        log.info("源库比缓存新，自动重新解密: %s -> %s", info["db_path"], out)
-        force = True
+        log.info("源库比缓存新，自动重新解密（只重解变化的库）: %s", out)
     r = decrypt_tree(info["db_path"], out, skip_existing=not force,
                      on_progress=on_progress, on_log=on_log)
     if not r["ok"]:

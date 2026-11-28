@@ -13,7 +13,7 @@
 | `f_parse.py` | `parse_database(...)` | 解析消息（核心） |
 | `f_query.py` | `query_contact(contact, ...)` | 按联系人解析 |
 | `f_send.py` | `send_to(contact, text=None, file_path=None)` | 给联系人/群聊发文本或文件（隐藏桌面） |
-| `f_monitor.py` | `monitor(interval=300, window=300, out_dir=None)` | 常驻监听新消息 → `data/pending_reply/<会话>.csv` |
+| `f_monitor.py` | `monitor(interval=1, window=300, out_dir=None)` | 常驻监听 → `data/pending_reply/`（`_index.csv` + 各会话 csv） |
 | `f_backup.py` | `backup(...)` | 解密（缺密钥自动提取） |
 | `f_decrypt.py` | `decrypt_only(...)` | 只解密（不碰微信进程） |
 

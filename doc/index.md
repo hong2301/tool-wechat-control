@@ -250,22 +250,28 @@ python code/cli.py send --contact 张三 --text "资料发你了" --file "D:/pat
 **场景**：后台常驻，维护「当天全部消息」的待回复 CSV。
 
 ```bash
-python code/cli.py monitor                     # 默认：每 300s 跑一轮，每轮取 300s 窗口
-python code/cli.py monitor --interval 60 --window 300
+python code/cli.py monitor                     # 默认：每秒检查，每次看最近 300s
+python code/cli.py monitor --interval 1 --window 600
 python code/cli.py monitor --once              # 只跑一轮（测试）
 python code/cli.py monitor --no-backfill       # 不回溯当天，只从当前开始
 ```
 
 | 参数 | 说明 |
 |---|---|
-| `interval` | 轮询间隔秒（默认 300，最小 5） |
-| `window` | 每轮解析的时间窗口秒（默认 300，最小 10） |
+| `interval` | 轮询间隔秒（默认 1，最小 1） |
+| `window` | 每轮解析的时间窗口秒（默认 300 = 5 分钟，最小 10） |
 | `out_dir` | 输出目录（默认 `data/pending_reply`） |
 | `once` | 只跑一轮 |
 | `backfill_today` | 启动时回溯当天 00:00 到现在（默认 True） |
 
-输出：一个会话一个 CSV（`data/pending_reply/<会话名>.csv`），列 `time, name, content`；
+输出目录 `data/pending_reply/`：
+
+- `_index.csv`：当天全部消息，按时间**倒序**（最新在前），列 `time, chat, name, content`
+- `<会话名>.csv`：一个联系人/群一个文件，列 `time, name, content`（时间正序）
+
 `name` 群聊为发言人，单聊为对方名，自己为 `我`。
+
+低开销：每秒只做一次 stat，源库没变就跳过 SQL；解密只重解变化的库。
 
 低开销：SQL 按 `create_time` 过滤 + 源库没变不解密 + 不解析媒体 + `msg_id` 去重。
 
