@@ -1,0 +1,170 @@
+# -*- coding: utf-8 -*-
+"""原子函数：窗口输入原语（全部走窗口消息，不碰真实鼠标键盘）。
+
+微信 4.x 的实测结论（隐藏桌面里）：
+
+- ``PostMessage`` 微信**不响应**，必须 ``SendMessage``（同步）
+- 失焦时键盘消息会被 Qt 丢弃；隐藏桌面里的窗口不受影响（本来就没焦点）
+- 中文可以直接用 ``WM_CHAR`` 送 Unicode 码点，不需要输入法
+
+    click(hwnd, x, y)          点击客户区坐标
+    select_all(hwnd)           Ctrl+A
+    clear(hwnd)                全选 + Delete
+    type_text(hwnd, text)      WM_CHAR 逐字（支持中文）
+    press_key(hwnd, vk)        按下+松开
+    press_enter(hwnd)          回车（KEYDOWN + CHAR(0x0D) + KEYUP）
+"""
+
+from __future__ import annotations
+
+import ctypes
+import time
+from typing import Optional
+
+from ..common.logs import get_logger
+
+log = get_logger(__name__)
+
+WM_MOUSEMOVE = 0x0200
+WM_LBUTTONDOWN = 0x0201
+WM_LBUTTONUP = 0x0202
+WM_KEYDOWN = 0x0100
+WM_KEYUP = 0x0101
+WM_CHAR = 0x0102
+
+MK_LBUTTON = 0x0001
+
+VK_CONTROL = 0x11
+VK_SHIFT = 0x10
+VK_DELETE = 0x2E
+VK_BACK = 0x08
+VK_RETURN = 0x0D
+VK_ESCAPE = 0x1B
+VK_A = 0x41
+
+SMTO_ABORTIFHUNG = 0x0002
+
+
+def _u32():
+    u = ctypes.windll.user32
+    u.SendMessageTimeoutW.restype = ctypes.c_size_t
+    u.SendMessageTimeoutW.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t,
+        ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_size_t)]
+    return u
+
+
+def _send(hwnd: int, msg: int, wparam: int, lparam: int,
+          timeout_ms: int = 1500) -> bool:
+    """同步发送窗口消息（带超时，避免对方卡死时拖住调用方）。
+
+    ⚠️ SendMessageTimeoutW 的返回值是**窗口过程的返回值**，不是成功标志：
+    WM_CHAR 的窗口过程就返回 0。只有「返回 0 且 GetLastError != 0」才是失败
+    （典型是 ERROR_TIMEOUT 1460）。
+    """
+    if not hwnd:
+        return False
+    ctypes.windll.kernel32.SetLastError(0)
+    out = ctypes.c_size_t(0)
+    r = _u32().SendMessageTimeoutW(hwnd, msg, wparam & 0xFFFFFFFFFFFFFFFF,
+                                   lparam, SMTO_ABORTIFHUNG, timeout_ms,
+                                   ctypes.byref(out))
+    if r:
+        return True
+    return ctypes.GetLastError() == 0
+
+
+def make_lparam(x: int, y: int) -> int:
+    return ((int(y) & 0xFFFF) << 16) | (int(x) & 0xFFFF)
+
+
+# ---------------------------------------------------------------------------
+def click(hwnd: int, x: int, y: int, settle: float = 0.05) -> bool:
+    """点击客户区坐标（先移过去，让 Qt 有 hover 状态）。"""
+    lp = make_lparam(x, y)
+    ok = _send(hwnd, WM_MOUSEMOVE, 0, lp)
+    ok = _send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp) and ok
+    time.sleep(settle)
+    ok = _send(hwnd, WM_LBUTTONUP, 0, lp) and ok
+    log.debug("click (%s,%s) -> %s", x, y, ok)
+    return ok
+
+
+def key_down(hwnd: int, vk: int, scan: int = 0) -> bool:
+    lp = 0x00000001 | ((scan & 0xFF) << 16)
+    return _send(hwnd, WM_KEYDOWN, vk, lp)
+
+
+def key_up(hwnd: int, vk: int, scan: int = 0) -> bool:
+    lp = 0xC0000001 | ((scan & 0xFF) << 16)
+    return _send(hwnd, WM_KEYUP, vk, lp)
+
+
+def press_key(hwnd: int, vk: int, scan: int = 0, settle: float = 0.03) -> bool:
+    ok = key_down(hwnd, vk, scan)
+    time.sleep(settle)
+    ok = key_up(hwnd, vk, scan) and ok
+    return ok
+
+
+def select_all(hwnd: int) -> bool:
+    """Ctrl+A（含 WM_CHAR 0x01，Qt 有时只认字符）。"""
+    ok = key_down(hwnd, VK_CONTROL)
+    ok = key_down(hwnd, VK_A) and ok
+    _send(hwnd, WM_CHAR, 0x01, 1)
+    time.sleep(0.02)
+    ok = key_up(hwnd, VK_A) and ok
+    ok = key_up(hwnd, VK_CONTROL) and ok
+    return ok
+
+
+def clear(hwnd: int, settle: float = 0.08) -> bool:
+    """全选 + Delete。"""
+    ok = select_all(hwnd)
+    time.sleep(settle)
+    ok = press_key(hwnd, VK_DELETE) and ok
+    time.sleep(settle)
+    return ok
+
+
+def type_text(hwnd: int, text: str, per_char: float = 0.05) -> bool:
+    """逐字 WM_CHAR（中文直接送 Unicode 码点；emoji 按 UTF-16 代理对拆开发）。"""
+    ok = True
+    for ch in text:
+        cp = ord(ch)
+        if cp > 0xFFFF:
+            cp -= 0x10000
+            hi = 0xD800 + (cp >> 10)
+            lo = 0xDC00 + (cp & 0x3FF)
+            ok = _send(hwnd, WM_CHAR, hi, 1) and ok
+            ok = _send(hwnd, WM_CHAR, lo, 1) and ok
+        else:
+            ok = _send(hwnd, WM_CHAR, cp, 1) and ok
+        time.sleep(per_char)
+    log.debug("type_text %r -> %s", text, ok)
+    return ok
+
+
+def press_enter(hwnd: int, settle: float = 0.15) -> bool:
+    """回车：KEYDOWN + CHAR(0x0D) + KEYUP（微信对 WM_CHAR 命中也认）。"""
+    ok = key_down(hwnd, VK_RETURN)
+    time.sleep(0.02)
+    _send(hwnd, WM_CHAR, 0x0D, 1)
+    time.sleep(0.02)
+    ok = key_up(hwnd, VK_RETURN) and ok
+    time.sleep(settle)
+    return ok
+
+
+def press_escape(hwnd: int, settle: float = 0.1) -> bool:
+    ok = press_key(hwnd, VK_ESCAPE)
+    time.sleep(settle)
+    return ok
+
+
+def backspace(hwnd: int, count: int = 1) -> bool:
+    ok = True
+    for _ in range(count):
+        ok = press_key(hwnd, VK_BACK) and ok
+        time.sleep(0.02)
+    return ok

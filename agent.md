@@ -1,0 +1,227 @@
+# 微信控制器 · agent 入口
+
+只读地取本机微信的聊天记录：查状态、解密数据库、按联系人 / 时间 / 类型 / 关键词
+解析消息并导出。**不做发消息、点窗口等客户端自动化**（那部分已移除）。
+
+聊天记录始终在微信自己的目录（如 `D:/xwechat_files/<wxid>/db_storage`）；
+本工具只读，不会把记录搬进 `data/`。
+
+## 目录
+
+```
+agent.md         本文件
+code/            代码（common 公共层 / atom 原子函数 / func 功能函数 / cli.py）
+  vendor/src/    从上游抽出来的解析引擎（解密 / zstd / 消息解码），当第三方库用
+doc/             功能函数详细说明（需要精确参数时看）
+data/            预留，现在不存东西（导出默认也放这里，仅在你要求时才产生）
+log/             运行日志（自动创建）
+```
+
+## 功能函数
+
+一个函数一个文件，都在 `code/func/`，CLI 一一对应。
+
+```
+status  info  list_chats  list_contacts  chat_detail
+parse_database  query_contact  backup  decrypt_only
+send_to
+```
+
+### `status()` — 状态总览
+
+**场景**：开工前先确认微信开没开、登没登、当前是哪个账号、密钥齐不齐。
+
+```bash
+python code/cli.py status          # -v 同时看窗口列表
+```
+
+### `info()` — 库概况
+
+**场景**：先看库里有多少会话、多少消息、数据到哪天。
+
+```bash
+python code/cli.py info
+```
+
+### `list_chats()` — 会话列表
+
+**场景**：不知道准确名字或 `chat_id` 时先看这里。
+
+```bash
+python code/cli.py chats --filter 张
+```
+
+`chat_id`（如 `23066564255@chatroom`）是后面最精确的定位方式。
+
+### `list_contacts()` — 联系人
+
+**场景**：找没聊过天的人，或确认某个人的 wxid。
+
+```bash
+python code/cli.py contacts --filter 李
+```
+
+### `chat_detail()` — 会话详情
+
+**场景**：确认群成员、群主，或核对会话身份。
+
+```bash
+python code/cli.py chat --chat 在五和🏡
+```
+
+### `parse_database()` — 解析（核心）
+
+**场景**：几乎所有取聊天记录的需求都走这里。可组合：时间范围、会话、类型、
+发送方、关键词、输出格式。
+
+```bash
+# 最近 7 天所有会话，最新 100 条，只看不落盘
+python code/cli.py parse --from 7d --desc --limit 100 --no-write --json
+
+# 某个客户半年对话，导 Excel
+python code/cli.py parse --chat 张三 --from 2026-01-01 --to 2026-06-30 --format xlsx
+
+# 只要 9 月的图片/文件/链接
+python code/cli.py parse --chat 23066564255@chatroom \
+    --from 2026-09-01 --to 2026-09-30 --types 3,6,49 --format csv
+
+# 我发的、含"报价"的消息
+python code/cli.py parse --from 2026-10-01 --to 2026-10-31 --sender __self__ --keyword 报价
+
+# 每个会话单独一个文件
+python code/cli.py parse --from 3d --format md --split
+```
+
+主要参数：
+
+| 参数 | 说明 |
+|---|---|
+| `--source` | 数据目录 / 已解密目录 / 分片；省略自动定位微信库（必要时自动解密） |
+| `--chat` | 会话：wxid / 显示名 / 备注；**省略 = 全部会话** |
+| `--from` / `--to` | 时间范围（写法见下） |
+| `--types` | `1` 文本 `3` 图片 `6` 文件 `34` 语音 `43` 视频 `47` 表情 `48` 位置 `49` 链接/小程序/引用/红包 |
+| `--sender` | `__self__` 我 / `__sys__` 系统 / `__unknown__` 判不了 / 某人的 wxid |
+| `--keyword` | 正文关键词（标题、描述也搜） |
+| `--format` | `json`（默认，全字段）/ `jsonl` / `csv` / `tsv` / `xlsx` / `md` |
+| `-o` | 输出目录，默认 `data/exports` |
+| `--no-write` | 不写文件，数据只在返回里（配 `--json` 最方便） |
+| `--limit` | **每个会话**最多多少条 |
+| `--desc` | 最新在前 |
+| `--split` | 多会话时每会话一个文件 |
+
+### `query_contact()` — 按联系人
+
+`parse --chat` 的等价写法，参数名用 `--contact`：
+
+```bash
+python code/cli.py query --contact 张三 --from 今天 --format csv
+```
+
+### `send_to()` — 给联系人/群聊发送文本或文件
+
+**场景**：给指定的人/群发一条消息或一个文件。微信跑在隐藏桌面，全程不抢你的焦点。
+
+```bash
+python code/cli.py send --contact 在五和🏡 --text "你好"
+python code/cli.py send --contact 张三 --file "D:/path/报价单.pdf"
+python code/cli.py send --contact 张三 --text "资料发你了" --file "D:/path/a.pdf"
+```
+
+流程：窗口初始化（启动/登录/单窗口/右半屏）→ 加载聊天（点搜索框）→ 发文本 / 发文件。
+原子函数：`wx_window` / `wx_chat` / `wx_reply` / `wx_file`（`code/atom/`）。
+
+文件发送失败（路径无效/文件不存在）返回 `ERR_FILE_SEND_FAILED`，会自动关掉文件选择器。
+
+### `backup()` / `decrypt_only()` — 解密（一般不用手动调）
+
+`parse` / `info` 会自动解密；只有想指定输出位置或单独提取密钥时才用。
+
+```bash
+python code/cli.py decrypt              # → %TEMP%/wechat_ctrl/decrypted/<wxid>
+python code/cli.py decrypt -o D:/临时
+python code/cli.py key extract          # 只提取密钥
+```
+
+## 自动化（逐步补齐）
+
+自动化的前置检查直接用现有能力，不再单独封装：
+
+```bash
+python code/cli.py status     # 启动 + 登录 + 账号目录 + 主窗口
+```
+
+库调用：
+
+```python
+from code.atom import wx_process, wx_login
+wx_process.check()            # 启动 + 主窗口句柄
+wx_login.check()              # 是否登录 + 占用哪个 db_storage
+wx_process.window_info(hwnd)  # 主窗口标题 / 矩形（定位、点击要用）
+```
+
+判定口径：**登录看数据目录是否被占用**，不是看窗口（停在扫码页时主窗口也在）。
+
+## EXE（免 Python 环境）
+
+有两个版本，命令与 `python code/cli.py` 完全一致：
+
+| 路径 | 启动 | 说明 |
+|---|---|---|
+| `wechat_ctrl_dir/wechat_ctrl.exe` | **~0.8s** | 目录版，日常测试用 |
+| `wechat_ctrl.exe` | ~2.8s | 单文件，方便拷到别的机器 |
+
+```bash
+./wechat_ctrl_dir/wechat_ctrl.exe status
+./wechat_ctrl_dir/wechat_ctrl.exe parse --from 7d --desc --limit 50 --no-write
+./wechat_ctrl_dir/wechat_ctrl.exe parse --chat 张三 --format xlsx
+```
+
+- 配置/密钥/点位仍在 `~/.wechat_controller/`（跟机器走）
+- `data/`、`log/` 在 exe 同目录
+- 单文件版每次启动都要解包约 2s（onefile 机制），所以日常用目录版
+- 重新打包：`python build_exe.py`（单文件）或 `python build_exe.py onedir`（目录版）
+
+## 时间范围写法
+
+`2026-09-30`（结束日自动含当天）｜`2026-09-30 14:30`｜`今天` `昨天` `前天`｜
+`7d` `24h` `30m` `2w`｜Unix 时间戳｜省略 = 不限。
+
+## 输出约定
+
+- 每条消息带 `msg_id`（跨分片唯一）、`time`、`type_name`、
+  `side`（`me`/`other`/`system`/`unknown`）、`sender`、`text`（可读文本）、
+  `xml_parsed`（链接/文件/引用等结构化字段）、`media_info`（媒体路径与是否存在）。
+- 表格类格式（csv/xlsx）的 `content` 列会自动换成可读的 `text`。
+- 命令成功退出码 0、失败 1。
+- `--json` 输出完整 `{ok, code, message, data}`，可放任意位置；`-v` 日志上屏。
+
+## 路径与敏感
+
+| 内容 | 位置 |
+|---|---|
+| 配置 / 密钥 / 点位 | `~/.wechat_controller/`（`keys.json` 敏感，别外传） |
+| 解密副本（中间产物） | `%TEMP%/wechat_ctrl/decrypted/<wxid>`，可随时删 |
+| 导出结果 | `data/exports`（`-o` 可改） |
+| 日志 | `log/wechat_ctrl.log`（5MB×5 轮转）+ `log/runs.jsonl`（每次运行一行） |
+
+日志里不写密钥，只有数量和前缀。
+
+## 出问题
+
+| 现象 | 处理 |
+|---|---|
+| `ERR_WECHAT_NOT_RUNNING` / `NOT_LOGGED_IN` | 启动微信 / 扫码登录 |
+| `ERR_NO_KEYS` / `ERR_DECRYPT` | 确保微信已登录后 `python code/cli.py key extract` |
+| `ERR_AMBIGUOUS_CONTACT` | 名字命中多个，用 `chats --filter` 找到 wxid 再传 |
+| `ERR_NO_MESSAGES` | 时间范围内确实没有，或 `--types/--sender/--keyword` 过滤太狠 |
+| 刚发的消息解析不到 | 微信约 10 秒才把消息 checkpoint 进主库；等一下再查，或 `--refresh` 强制重解 |
+| `ERR_NO_DEPS` | `pip install pycryptodome zstandard` |
+| `ERR_NO_ENGINE` | `code/vendor/src` 不在；或设 `WECHAT_EXP_SRC` |
+| 其他 | 看 `log/wechat_ctrl.log`，错误码全表在 `doc/index.md` 末尾 |
+
+## 扩展
+
+新增能力时：原子函数放 `code/atom/`（一件事一个模块），功能函数放 `code/func/`（一个函数一个文件），
+在 `code/cli.py` 挂命令。参数与返回的完整说明见 `doc/index.md`；
+底层解密/解码能力在 `code/vendor/src`（从上游 wechat-exp 抽出来的 engine/ + backup/ + key_scan + chat_list），
+通过 `code/common/engine.py` 注入使用。
