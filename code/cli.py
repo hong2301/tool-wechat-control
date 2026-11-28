@@ -425,8 +425,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("monitor", help="常驻监听新消息，写待回复 CSV")
     p.add_argument("--interval", type=int, default=1, help="轮询间隔秒（默认 1）")
     p.add_argument("--window", type=int, default=300, help="每次解析的时间窗口秒（默认 300=5分钟）")
-    p.add_argument("--self-name", default="salingo",
-                   help="自己的微信名（判断最后一句是不是我），默认 salingo")
+    p.add_argument("--self-name", default=None,
+                   help="自己的微信名，默认读 ~/.wechat_controller/reply.json 的 self_name")
     p.add_argument("--ttl", type=int, default=600,
                    help="待回复/回复中超过多少秒淘汰（默认 600=10分钟）")
     p.add_argument("--out", help="会话列表 CSV（默认 data/pending_reply.csv）")

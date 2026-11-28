@@ -166,7 +166,9 @@ def _is_self(msg: dict, self_name: str) -> bool:
     if msg.get("side") == "me":
         return True
     sender = str(msg.get("sender") or "").strip()
-    return bool(self_name) and sender == self_name
+    if not self_name:
+        return False
+    return sender.lower() == str(self_name).strip().lower()
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +176,7 @@ def monitor(interval: int = DEFAULT_INTERVAL,
             window: int = DEFAULT_WINDOW,
             out_path: str = None,
             state_path: str = None,
-            self_name: str = DEFAULT_SELF_NAME,
+            self_name: str = None,
             pending_ttl: int = DEFAULT_TTL,
             once: bool = False,
             stop_after: int = None,
@@ -188,7 +190,8 @@ def monitor(interval: int = DEFAULT_INTERVAL,
         window: 只看最近多少秒的消息，默认 300
         out_path: 会话列表 CSV，默认 ``data/pending_reply.csv``
         state_path: 状态文件，默认 ``data/reply_state.json``
-        self_name: 自己的微信名（用于判断"最后一句是不是我"），默认 salingo
+        self_name: 自己的微信名（判断"最后一句是我"）。None = 读个人配置
+            ``~/.wechat_controller/reply.json`` 的 ``self_name``，读不到才用 salingo
         pending_ttl: 待回复/回复中超过多少秒淘汰，默认 600
         once: 只跑一轮（测试）
         stop_after: 跑够多少轮就停（测试）
@@ -200,6 +203,12 @@ def monitor(interval: int = DEFAULT_INTERVAL,
     """
     interval = max(1, int(interval))
     window = max(10, int(window))
+    if not self_name:
+        try:
+            from ..common.config import load_reply_config
+            self_name = load_reply_config().get("self_name") or DEFAULT_SELF_NAME
+        except Exception:
+            self_name = DEFAULT_SELF_NAME
 
     r = wx_source.resolve_default()
     if not r["ok"]:
