@@ -259,6 +259,16 @@ def monitor(interval: int = DEFAULT_INTERVAL,
         try:
                 now = int(time.time())
 
+                # reply 是另一个进程，它把「已处理到哪条」写进同一个 state 文件。
+                # monitor 的 state 在内存里长驻，不重读就看不到 → 会一直把已
+                # 处理过的消息写回 pending。每轮只同步 done 这一段
+                # （pending/replying 仍以 monitor 内存为准）。
+                try:
+                    _fresh = _load_state(state_path)
+                    state["done"] = _fresh.get("done") or {}
+                except Exception:
+                    pass
+
                 src_mtime = wx_decrypt._max_mtime(os.path.join(src_db, "message")) if src_db else 0.0
                 changed = first or src_mtime != last_src_mtime
                 touched = []
