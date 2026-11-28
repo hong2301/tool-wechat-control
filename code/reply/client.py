@@ -32,13 +32,23 @@ PEER_RPC_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "peer_rpc", "peer-rpc.js")
 DEFAULT_TIMEOUT_MS = 150_000
 
+# 后台跑（pythonw / 隐藏窗口）时，node 是控制台程序，不屏蔽就会闪一个终端
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+
+
+def _run(cmd, **kw):
+    """subprocess.run 的包装：Windows 上不弹控制台窗口。"""
+    if _NO_WINDOW:
+        kw.setdefault("creationflags", _NO_WINDOW)
+    return subprocess.run(cmd, **kw)
+
 
 def available() -> bool:
     """node 和 peer-rpc.js 是否就绪。"""
     if not os.path.isfile(PEER_RPC_JS):
         return False
     try:
-        subprocess.run(["node", "--version"], capture_output=True, timeout=10)
+        _run(["node", "--version"], capture_output=True, timeout=10)
         return True
     except (OSError, subprocess.SubprocessError):
         return False
@@ -47,9 +57,9 @@ def available() -> bool:
 def list_peers(timeout_s: int = 20) -> list:
     """列出当前 mesh 上的 peer 地址（排查 salingo 在不在）。"""
     try:
-        r = subprocess.run(["node", PEER_RPC_JS, "--list"],
-                           capture_output=True, text=True, encoding="utf-8",
-                           timeout=timeout_s)
+        r = _run(["node", PEER_RPC_JS, "--list"],
+                 capture_output=True, text=True, encoding="utf-8",
+                 timeout=timeout_s)
     except (OSError, subprocess.SubprocessError) as e:
         log.warning("peer-rpc --list 失败: %s", e)
         return []
@@ -176,9 +186,9 @@ def ask(text: str,
         cmd.append("--no-probe")
 
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace",
-                           timeout=timeout_ms / 1000 + 30)
+        r = _run(cmd, capture_output=True, text=True,
+                 encoding="utf-8", errors="replace",
+                 timeout=timeout_ms / 1000 + 30)
     except subprocess.TimeoutExpired:
         return {"ok": False, "status": "timeout", "error": "peer-rpc 超时"}
     except OSError as e:

@@ -50,26 +50,94 @@ def _fmt(ts: int) -> str:
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _load_state(path: str) -> dict:
+try:
+    import msvcrt
+except ImportError:                      # 非 Windows 无锁，单机仍可用
+    msvcrt = None
+
+
+class _FileLock:
+    """跨进程互斥：monitor 和 reply 都会读写同一个 state 文件。"""
+
+    def __init__(self, path: str, timeout: float = 10.0):
+        self.path = path + ".lock"
+        self.timeout = timeout
+        self._fh = None
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+        self._fh = open(self.path, "a+b")
+        end = time.time() + self.timeout
+        while True:
+            try:
+                if msvcrt:
+                    msvcrt.locking(self._fh.fileno(), msvcrt.LK_NBLCK, 1)
+                return self
+            except OSError:
+                if time.time() > end:
+                    log.warning("等文件锁超时，继续执行: %s", self.path)
+                    return self
+                time.sleep(0.02)
+
+    def __exit__(self, *exc):
+        try:
+            if msvcrt:
+                self._fh.seek(0)
+                msvcrt.locking(self._fh.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        try:
+            self._fh.close()
+        except OSError:
+            pass
+
+
+def _replace_retry(tmp: str, path: str, tries: int = 10, delay: float = 0.05) -> None:
+    """Windows 上目标文件被别的进程打开时 os.replace 会报拒绝访问，重试几次。"""
+    last = None
+    for _ in range(tries):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError as e:
+            last = e
+            time.sleep(delay)
+    # 兜底：直接把内容写进目标（非原子，但不至于中断监听）
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict):
-            data.setdefault("pending", {})
-            data.setdefault("replying", {})
-            return data
-    except (OSError, ValueError):
-        pass
+        with open(tmp, "rb") as f:
+            buf = f.read()
+        with open(path, "wb") as f:
+            f.write(buf)
+        os.remove(tmp)
+        log.warning("os.replace 失败，已直接覆盖写入: %s", path)
+    except OSError:
+        raise last
+
+
+def _load_state(path: str) -> dict:
+    for _ in range(5):
+        try:
+            with _FileLock(path):
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            if isinstance(data, dict):
+                data.setdefault("pending", {})
+                data.setdefault("replying", {})
+                return data
+            break
+        except (OSError, ValueError):
+            time.sleep(0.05)
     return {"pending": {}, "replying": {}}
 
 
 def _save_state(path: str, state: dict) -> None:
     state["updated_at"] = _fmt(int(time.time()))
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(state, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    with _FileLock(path):
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+        _replace_retry(tmp, path)
 
 
 def _write_csv(path: str, state: dict) -> None:
@@ -83,13 +151,14 @@ def _write_csv(path: str, state: dict) -> None:
             })
     rows.sort(key=lambda r: r["last_time"] or "", reverse=True)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8-sig", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=CSV_COLUMNS, extrasaction="ignore")
-        w.writeheader()
-        for r in rows:
-            w.writerow(r)
-    os.replace(tmp, path)
+    with _FileLock(path):
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=CSV_COLUMNS, extrasaction="ignore")
+            w.writeheader()
+            for r in rows:
+                w.writerow(r)
+        _replace_retry(tmp, path)
 
 
 def _is_self(msg: dict, self_name: str) -> bool:
@@ -163,96 +232,100 @@ def monitor(interval: int = DEFAULT_INTERVAL,
              interval, window, pending_ttl, self_name)
     log.info("输出: %s / %s", out_path, state_path)
 
-    try:
-        while True:
-            now = int(time.time())
+    while True:
+        try:
+                now = int(time.time())
 
-            src_mtime = wx_decrypt._max_mtime(os.path.join(src_db, "message")) if src_db else 0.0
-            changed = first or src_mtime != last_src_mtime
-            touched = []
+                src_mtime = wx_decrypt._max_mtime(os.path.join(src_db, "message")) if src_db else 0.0
+                changed = first or src_mtime != last_src_mtime
+                touched = []
 
-            if changed:
-                r = wx_source.resolve_default()
-                if r["ok"]:
-                    decrypted = r["data"]["decrypted_dir"]
+                if changed:
+                    r = wx_source.resolve_default()
+                    if r["ok"]:
+                        decrypted = r["data"]["decrypted_dir"]
 
-                msgs = wx_message.poll_window(decrypted, now - window, now,
-                                              wxid=wxid, name_map=chats,
-                                              resolve_media=False)
+                    msgs = wx_message.poll_window(decrypted, now - window, now,
+                                                  wxid=wxid, name_map=chats,
+                                                  resolve_media=False)
 
-                # 按会话聚合：最后一条消息 + 是否有消息
-                per_chat = {}
-                for m in msgs:
-                    cid = m["chat_id"]
-                    cur = per_chat.get(cid)
-                    if cur is None or (m.get("timestamp") or 0) >= (cur.get("timestamp") or 0):
-                        per_chat[cid] = m
+                    # 按会话聚合：最后一条消息 + 是否有消息
+                    per_chat = {}
+                    for m in msgs:
+                        cid = m["chat_id"]
+                        cur = per_chat.get(cid)
+                        if cur is None or (m.get("timestamp") or 0) >= (cur.get("timestamp") or 0):
+                            per_chat[cid] = m
 
-                for cid, last in per_chat.items():
-                    meta = {
-                        "chat_name": last.get("chat_name") or chats.get(cid) or cid,
-                        "last_time": last.get("time") or "",
-                        "last_ts": int(last.get("timestamp") or 0),
-                    }
-                    # 回复中：不动（交给 AI 回复模块）
-                    if cid in state["replying"]:
-                        state["replying"][cid].update(meta)
-                        continue
-                    if _is_self(last, self_name):
-                        # 最后一句是我 —— 不需要回复（从待回复里拿掉）
-                        state["pending"].pop(cid, None)
-                        continue
-                    # 对方最后说话 → 待回复（保留首次进入时间）
-                    old = state["pending"].get(cid) or {}
-                    meta["since"] = old.get("since") or now
-                    state["pending"][cid] = meta
-                    touched.append(meta)
+                    for cid, last in per_chat.items():
+                        meta = {
+                            "chat_name": last.get("chat_name") or chats.get(cid) or cid,
+                            "last_time": last.get("time") or "",
+                            "last_ts": int(last.get("timestamp") or 0),
+                        }
+                        # 回复中：不动（交给 AI 回复模块）
+                        if cid in state["replying"]:
+                            state["replying"][cid].update(meta)
+                            continue
+                        if _is_self(last, self_name):
+                            # 最后一句是我 —— 不需要回复（从待回复里拿掉）
+                            state["pending"].pop(cid, None)
+                            continue
+                        # 对方最后说话 → 待回复（保留首次进入时间）
+                        old = state["pending"].get(cid) or {}
+                        meta["since"] = old.get("since") or now
+                        state["pending"][cid] = meta
+                        touched.append(meta)
 
-                last_src_mtime = src_mtime
-                first = False
+                    last_src_mtime = src_mtime
+                    first = False
 
-            # 淘汰过期（待回复 + 回复中都按 since 算）
-            expired = []
-            for scope in ("pending", "replying"):
-                for cid, meta in list(state[scope].items()):
-                    since = int(meta.get("since") or 0)
-                    if since and now - since > pending_ttl:
-                        state[scope].pop(cid, None)
-                        expired.append(cid)
+                # 淘汰过期（待回复 + 回复中都按 since 算）
+                expired = []
+                for scope in ("pending", "replying"):
+                    for cid, meta in list(state[scope].items()):
+                        since = int(meta.get("since") or 0)
+                        if since and now - since > pending_ttl:
+                            state[scope].pop(cid, None)
+                            expired.append(cid)
 
-            _write_csv(out_path, state)
-            _save_state(state_path, state)
+                _write_csv(out_path, state)
+                _save_state(state_path, state)
 
-            if touched and on_new:
-                try:
-                    on_new(touched)
-                except Exception:
-                    log.exception("on_new 回调异常")
+                if touched and on_new:
+                    try:
+                        on_new(touched)
+                    except Exception:
+                        log.exception("on_new 回调异常")
 
-            rounds += 1
-            info = {"round": rounds, "touched": len(touched),
-                    "pending": len(state["pending"]),
-                    "replying": len(state["replying"]),
-                    "expired": len(expired)}
-            if changed:
-                log.info("第 %d 轮：新待回复 %d，pending=%d replying=%d 淘汰=%d",
-                         rounds, len(touched), info["pending"],
-                         info["replying"], len(expired))
-            if on_progress:
-                try:
-                    on_progress(info)
-                except Exception:
-                    log.exception("on_progress 回调异常")
+                rounds += 1
+                info = {"round": rounds, "touched": len(touched),
+                        "pending": len(state["pending"]),
+                        "replying": len(state["replying"]),
+                        "expired": len(expired)}
+                if changed:
+                    log.info("第 %d 轮：新待回复 %d，pending=%d replying=%d 淘汰=%d",
+                             rounds, len(touched), info["pending"],
+                             info["replying"], len(expired))
+                if on_progress:
+                    try:
+                        on_progress(info)
+                    except Exception:
+                        log.exception("on_progress 回调异常")
 
-            if once or (stop_after and rounds >= stop_after):
-                break
-            if stop_event is not None:
-                if stop_event.wait(interval):
+                if once or (stop_after and rounds >= stop_after):
                     break
-            else:
-                time.sleep(interval)
-    except KeyboardInterrupt:
-        log.info("监听中断（Ctrl+C）")
+                if stop_event is not None:
+                    if stop_event.wait(interval):
+                        break
+                else:
+                    time.sleep(interval)
+        except KeyboardInterrupt:
+            log.info("监听中断（Ctrl+C）")
+            break
+        except Exception:
+            log.exception("本轮监听失败，%ss 后重试", interval)
+            time.sleep(interval)
 
     return ok(f"监听结束：{rounds} 轮，待回复 {len(state['pending'])}，"
               f"回复中 {len(state['replying'])}",
