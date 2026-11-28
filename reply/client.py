@@ -141,6 +141,14 @@ def ask(text: str,
 
     reply = payload.get("reply") or {}
     reply_body = reply.get("body")
+    # salingo 的 body 有时是「字符串化的 JSON」（如 '{"text":"喵…"}'），先解开
+    if isinstance(reply_body, str) and reply_body.strip().startswith("{"):
+        try:
+            parsed = json.loads(reply_body)
+            if isinstance(parsed, dict):
+                reply_body = parsed
+        except ValueError:
+            pass
     if isinstance(reply_body, dict):
         reply_text = reply_body.get("text") or reply_body.get("content") or ""
         if not reply_text:

@@ -2,6 +2,7 @@
 """回复主流程：待回复会话 → 规则过滤 → 调 salingo → 发回微信。
 
     reply_once(dry_run=False) → {"ok": bool, "handled": [...], "skipped": [...]}
+    reply_loop(interval=5)    → 常驻循环（Ctrl+C / stop_event 停止）
 
 依赖的都是现成的能力：
 
@@ -70,6 +71,42 @@ def _context(chat_name: str, is_group: bool, messages: list) -> dict:
             for m in messages[-CONTEXT_LIMIT:]
         ],
     }
+
+
+def reply_loop(interval: int = 5,
+               stop_event=None,
+               **kwargs) -> dict:
+    """常驻回复循环：每 ``interval`` 秒跑一次 :func:`reply_once`。
+
+    Args:
+        interval: 轮询间隔（秒），默认 5
+        stop_event: ``threading.Event``，set 后退出
+        **kwargs: 透传给 reply_once（dry_run / rules_path / timeout_ms / max_chats）
+
+    Returns:
+        ``{"ok": True, "rounds": n, "handled": [...], "skipped": [...]}``
+    """
+    rounds = 0
+    all_handled, all_skipped = [], []
+    log.info("回复循环启动 interval=%ss", interval)
+    while True:
+        if stop_event is not None and stop_event.is_set():
+            break
+        try:
+            r = reply_once(**kwargs)
+            rounds += 1
+            all_handled.extend(r.get("handled") or [])
+            all_skipped.extend(r.get("skipped") or [])
+        except Exception:
+            log.exception("回复循环异常")
+        if stop_event is not None:
+            if stop_event.wait(interval):
+                break
+        else:
+            time.sleep(interval)
+    log.info("回复循环结束：%d 轮", rounds)
+    return {"ok": True, "rounds": rounds,
+            "handled": all_handled, "skipped": all_skipped}
 
 
 def reply_once(dry_run: bool = False,
