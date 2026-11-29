@@ -11,6 +11,15 @@
 
 产物：``dist/``（onefile）或 ``dist/<name>_dir/``（onedir）。
 
+用法::
+
+    python code/build_exe.py all                # 打包 + 部署到 dist/（要先停服务）
+    python code/build_exe.py all --stage        # 只打包到 build/dist/，不停服务
+    python code/build_exe.py reply --stage      # 单个
+
+``--stage`` 用于「服务正在跑、不想停」的场景：产物在 ``build/dist/<target>/``，
+等真要换时再拷到 ``dist/``（那时才需要停进程）。
+
 打包约定：
     - code/ + code/vendor/src（解析引擎）随 exe 走
     - 命令级/监听 exe **不含** reply 和 web（Flask）
@@ -54,7 +63,7 @@ TARGETS = {
 }
 
 
-def build(target: str = "ctrl", mode: str = "onefile") -> int:
+def build(target: str = "ctrl", mode: str = "onefile", deploy: bool = True) -> int:
     cfg = TARGETS.get(target)
     if not cfg:
         print(f"未知 target: {target}（可选 {', '.join(TARGETS)}）")
@@ -111,13 +120,18 @@ def build(target: str = "ctrl", mode: str = "onefile") -> int:
 
     if onefile:
         exe = os.path.join(BUILD, "dist", target, f"{name}.exe")
-        os.makedirs(DIST, exist_ok=True)
-        dst = os.path.join(DIST, f"{name}.exe")
         if not os.path.isfile(exe):
             print(f"打包失败，未生成: {exe}")
             return 1
+        size = os.path.getsize(exe) / 1024 / 1024
+        if not deploy:
+            # 只打包不部署：产物留在 build/dist 里，等真正换包时再拷（避免停服务）
+            print(f"已打包（未部署）: {exe} ({size:.1f} MB)")
+            return 0
+        os.makedirs(DIST, exist_ok=True)
+        dst = os.path.join(DIST, f"{name}.exe")
         shutil.copy2(exe, dst)
-        print(f"完成: {dst} ({os.path.getsize(dst) / 1024 / 1024:.1f} MB)")
+        print(f"完成: {dst} ({size:.1f} MB)")
         return 0
 
     src_dir = os.path.join(BUILD, "dist", target, name)
@@ -136,14 +150,17 @@ def build(target: str = "ctrl", mode: str = "onefile") -> int:
 
 
 def main() -> int:
-    target = sys.argv[1] if len(sys.argv) > 1 else "ctrl"
-    mode = sys.argv[2] if len(sys.argv) > 2 else "onefile"
+    argv = [a for a in sys.argv[1:] if not a.startswith("--")]
+    flags = {a for a in sys.argv[1:] if a.startswith("--")}
+    deploy = "--stage" not in flags          # --stage = 只打包，不拷到 dist/
+    target = argv[0] if argv else "ctrl"
+    mode = argv[1] if len(argv) > 1 else "onefile"
     if target == "all":
         rc = 0
         for t, cfg in TARGETS.items():
-            rc = build(t, mode) or rc
+            rc = build(t, mode, deploy=deploy) or rc
         return rc
-    return build(target, mode)
+    return build(target, mode, deploy=deploy)
 
 
 if __name__ == "__main__":
