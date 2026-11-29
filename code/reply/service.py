@@ -290,7 +290,8 @@ def reply_loop(interval: float = 0.2,
     """
     rounds = 0
     all_handled, all_skipped = [], []
-    log.info("回复循环启动 interval=%ss（单轮上限 %ss）", interval, MAX_HANDLE_SECONDS)
+    log.info("回复循环启动 interval=%ss（单轮上限 ≥%ss，按待回复会话数动态上调）",
+             interval, MAX_HANDLE_SECONDS)
     while True:
         if stop_event is not None and stop_event.is_set():
             break
