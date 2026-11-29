@@ -37,7 +37,12 @@ $Exes = if ($Only.Count -gt 0) {
 } else { $AllExes }
 $Out  = "$env:TEMP\wxctrl_deploy.log"
 
-function L($m) { $m | Out-File $Out -Append -Encoding utf8 }
+function L($m) {
+    # 双写：屏幕 + 文件。文件写失败（权限/占用）时至少屏幕能看到，
+    # 不会出现「脚本跑了但日志一行没写」这种假象。
+    Write-Host $m
+    try { $m | Out-File $Out -Append -Encoding utf8 -ErrorAction Stop } catch { }
+}
 "=== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') 部署 ===" | Out-File $Out -Encoding utf8
 L "  TargetDir = $TargetDir"
 L "  StageDir  = $StageDir"
@@ -128,8 +133,33 @@ foreach ($f in $Exes) {
 }
 
 if ($allOk) {
-    Write-Host "OK: 三个 exe 全部 MATCH" -ForegroundColor Green
     L "  结果: 全部 MATCH"
+
+    # ---- 5) 起进程（之前漏了这步：只停不起，服务会一直挂着）----
+    if (-not $NoStop) {
+        L "--- 5) 起进程 ---"
+        $vbs = Join-Path $TargetDir "silent-start.vbs"
+        if (Test-Path $vbs) {
+            Start-Process -FilePath "wscript.exe" -ArgumentList "`"$vbs`"" -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 8
+            $m = @(Get-Process wechat_monitor -ErrorAction SilentlyContinue)
+            $r = @(Get-Process wechat_reply -ErrorAction SilentlyContinue)
+            L "  monitor: $($m.Count) 个  $($m.Id -join ',')"
+            L "  reply:   $($r.Count) 个  $($r.Id -join ',')"
+            if ($m.Count -ge 1 -and $r.Count -ge 1) {
+                Write-Host "OK: 已启动 monitor $($m.Count) / reply $($r.Count)" -ForegroundColor Green
+            } else {
+                Write-Host "WARN: 启动后进程数不对（monitor $($m.Count) / reply $($r.Count)），手动查" -ForegroundColor Yellow
+            }
+        } else {
+            L "  WARN 找不到 silent-start.vbs，跳过启动"
+            Write-Host "WARN: 目标目录没有 silent-start.vbs，请手动启动" -ForegroundColor Yellow
+        }
+    } else {
+        L "--- 5) 跳过起进程（-NoStop）---"
+    }
+
+    Write-Host "OK: 部署完成" -ForegroundColor Green
     exit 0
 } else {
     Write-Host "FAIL: 有文件不一致，看 $Out" -ForegroundColor Red
