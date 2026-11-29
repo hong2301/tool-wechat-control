@@ -32,4 +32,6 @@ Thumbs.db
 # 打包产物
 build/
 *.exe
+dist/data/
+dist/log/
 wechat_ctrl_dir/
