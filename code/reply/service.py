@@ -227,11 +227,16 @@ def _build_prompt(chat_name: str, is_group: bool, messages: list) -> str:
     """
     head = (f"你的微信来消息了：{chat_name}" +
             ("（群聊）" if is_group else "（私聊）"))
-    lines = [head, ""]
+    # 带上时间：之前只给「谁：内容」，salingo 全靠猜，说时间不准。
+    # 每条前加 [HH:MM]，头部给一次「现在」。
+    lines = [head, f"现在 {time.strftime('%H:%M')}", ""]
     for m in messages[-CONTEXT_LIMIT:]:
         who = "我" if m.get("side") == "me" else (m.get("sender") or chat_name)
         text = (m.get("text") or "").replace("\n", " ")
-        lines.append(f"{who}：{text}")
+        t = str(m.get("time") or "")
+        hhmm = t[11:16] if len(t) >= 16 else ""      # "2026-11-29 19:31:00" -> "19:31"
+        prefix = f"[{hhmm}] " if hhmm else ""
+        lines.append(f"{prefix}{who}：{text}")
     return "\n".join(lines)
 
 
