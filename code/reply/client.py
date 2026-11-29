@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from typing import Optional
 
 from code.common.logs import get_logger
@@ -54,19 +55,47 @@ def _peer_name(addr: str = None) -> str:
     return a or "AI"
 
 
-def available() -> bool:
-    """node 和 peer-rpc.js 是否就绪。"""
-    if not os.path.isfile(PEER_RPC_JS):
-        return False
-    try:
-        _run(["node", "--version"], capture_output=True, timeout=10)
-        return True
-    except (OSError, subprocess.SubprocessError):
-        return False
+_AVAILABLE = None          # None = 还没检测过
 
 
-def list_peers(timeout_s: int = 20) -> list:
-    """列出当前 mesh 上的 peer 地址（排查 salingo 在不在）。"""
+def available(force: bool = False) -> bool:
+    """node 和 peer-rpc.js 是否就绪（结果缓存）。
+
+    每次问都起一个 ``node --version`` 子进程约 80ms，而「node 装没装」这种
+    事实运行期间不会变。第一次检测后缓存，``force=True`` 可强制重检。
+    """
+    global _AVAILABLE
+    if force or _AVAILABLE is None:
+        if not os.path.isfile(PEER_RPC_JS):
+            _AVAILABLE = False
+        else:
+            try:
+                _run(["node", "--version"], capture_output=True, timeout=10)
+                _AVAILABLE = True
+            except (OSError, subprocess.SubprocessError):
+                _AVAILABLE = False
+        if not _AVAILABLE:
+            log.warning("peer-rpc 不可用：node 或 %s 缺失", PEER_RPC_JS)
+    return bool(_AVAILABLE)
+
+
+_PEERS = {"at": 0.0, "list": []}
+_PEERS_TTL = 10.0          # peer 上下线不频繁，10 秒缓存足够
+
+
+def list_peers(timeout_s: int = 20, ttl: float = None) -> list:
+    """列出当前 mesh 上的 peer 地址（带 TTL 缓存）。
+
+    每次调用起一个 node 子进程约 120ms，而 peer 列表变化很慢 —— 缓存 10 秒。
+    **空列表不缓存**：mesh 还没起来时查到空，缓存住会让之后 10 秒都判定
+    「找不到 peer」。
+    """
+    global _PEERS
+    now = time.time()
+    if ttl is None:
+        ttl = _PEERS_TTL
+    if ttl > 0 and _PEERS["list"] and now - _PEERS["at"] < ttl:
+        return list(_PEERS["list"])
     try:
         r = _run(["node", PEER_RPC_JS, "--list"],
                  capture_output=True, text=True, encoding="utf-8",
@@ -79,12 +108,18 @@ def list_peers(timeout_s: int = 20) -> list:
         if line.startswith("{"):
             try:
                 data = json.loads(line)
-                return data.get("peers") or []
+                peers = data.get("peers") or []
+                if peers:               # 空列表不缓存
+                    _PEERS = {"at": now, "list": peers}
+                return peers
             except ValueError:
                 continue
     # 纯文本输出：一行一个地址
-    return [x.strip() for x in (r.stdout or "").splitlines()
-            if x.strip() and not x.startswith("{")]
+    peers = [x.strip() for x in (r.stdout or "").splitlines()
+             if x.strip() and not x.startswith("{")]
+    if peers:                       # 空列表不缓存（mesh 可能还没起来）
+        _PEERS = {"at": now, "list": peers}
+    return peers
 
 
 class PeerNotFound(RuntimeError):
