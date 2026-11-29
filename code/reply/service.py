@@ -299,12 +299,23 @@ def reply_loop(interval: float = 0.2,
             except Exception as e:
                 box["err"] = e
 
+        # 超时预算按本轮会话数动态算：一轮里每个会话最长
+        # 「等 AI(timeout_ms) + 发送」约 (timeout+60) 秒，串行处理几个就要几倍。
+        # 固定 180 秒在多会话时会误杀（3 个会话 × 90 秒就已经超了）。
+        _budget = MAX_HANDLE_SECONDS
+        try:
+            from code.func.f_monitor import list_pending
+            _n = max(1, len(list_pending()))
+            _per = int(kwargs.get("timeout_ms") or client.DEFAULT_TIMEOUT_MS) / 1000 + 60
+            _budget = max(MAX_HANDLE_SECONDS, int(_n * _per))
+        except Exception:
+            pass
+
         th = threading.Thread(target=_one_round, daemon=True)
         th.start()
-        th.join(MAX_HANDLE_SECONDS)
+        th.join(_budget)
         if th.is_alive():
-            log.warning("本轮处理超过 %ss 未结束，放弃这一轮（线程留在后台）",
-                        MAX_HANDLE_SECONDS)
+            log.warning("本轮处理超过 %ss 未结束，放弃这一轮（线程留在后台）", _budget)
             _force_clear_replying()
             rounds += 1
         else:
