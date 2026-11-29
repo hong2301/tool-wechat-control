@@ -49,6 +49,31 @@ _COLUMNS = ("local_id", "local_type", "origin_source", "create_time", "status",
             "message_content", "real_sender_id", "packed_info_data")
 
 
+# sender_map 缓存：build_sender_map 会扫 2000 行找 sender 前缀，每轮对每个
+# 会话表都做一遍（14 张表 → 近 0.6 秒）。数据没变就没必要重算。
+_SENDER_MAP_CACHE = {}
+
+
+def _sender_map_cached(api, db_path: str, conn, table: str, own_wxid, chat_id: str) -> dict:
+    try:
+        mtime = os.path.getmtime(db_path)
+    except OSError:
+        mtime = 0.0
+    key = (db_path, table, own_wxid, chat_id)
+    hit = _SENDER_MAP_CACHE.get(key)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    try:
+        m = api["build_sender_map"](conn, table, own_wxid=own_wxid, chat_id=chat_id)
+    except Exception:
+        m = {}
+    _SENDER_MAP_CACHE[key] = (mtime, m)
+    if len(_SENDER_MAP_CACHE) > 500:
+        for k in list(_SENDER_MAP_CACHE)[:100]:
+            _SENDER_MAP_CACHE.pop(k, None)
+    return m
+
+
 # ---------------------------------------------------------------------------
 # 引擎侧能力
 # ---------------------------------------------------------------------------
@@ -198,7 +223,8 @@ def _select_columns(conn, table: str) -> str:
     return ", ".join(parts)
 
 
-def _rows_from_shard(db_path: str, table: str, start_ts, end_ts, msg_types) -> list:
+def _rows_from_shard(db_path: str, table: str, start_ts, end_ts, msg_types,
+                     limit: int = None, desc: bool = False) -> list:
     conn = sqlite3.connect(db_path)
     try:
         where = ["create_time > 1000000000"]
@@ -214,8 +240,11 @@ def _rows_from_shard(db_path: str, table: str, start_ts, end_ts, msg_types) -> l
             where.append(f"(local_type & {LOCAL_TYPE_MASK}) IN "
                          f"({','.join('?' for _ in types)})")
             params.extend(types)
+        order = "DESC" if desc else "ASC"
         sql = (f"SELECT {_select_columns(conn, table)} FROM [{table}] "
-               f"WHERE {' AND '.join(where)} ORDER BY create_time ASC")
+               f"WHERE {' AND '.join(where)} ORDER BY create_time {order}")
+        if limit:
+            sql += f" LIMIT {int(limit)}"
         rows = conn.execute(sql, params).fetchall()
         log.debug("分片 %s 表 %s: %d 行（条件 %s）", os.path.basename(db_path),
                   table, len(rows), " AND ".join(where))
@@ -275,14 +304,19 @@ def load_chat_messages(decrypted_dir: str, chat_id: str,
         conn = sqlite3.connect(db_path)
         try:
             name2id = api["load_name2id"](conn)
-            sender_map = api["build_sender_map"](conn, table, own_wxid=wxid, chat_id=chat_id)
+            sender_map = _sender_map_cached(api, db_path, conn, table, wxid, chat_id)
         except sqlite3.Error:
             name2id, sender_map = {}, {}
         finally:
             conn.close()
         model = api["SenderModel"](name2id, chat_id, wxid) if wxid else None  # noqa: F841
 
-        for row in _rows_from_shard(db_path, table, start_ts, end_ts, msg_types):
+        # desc + 无 sender/keyword 过滤（过滤在 python 层，下推会截断错）时，
+        # 直接把 LIMIT 下推到 SQL：原来读整张会话表（几百条）再取前 N 条，
+        # 450 条的群聊要 2 秒；下推后只读 N 条。
+        push_limit = limit if (limit and desc and not sender and not keyword) else None
+        for row in _rows_from_shard(db_path, table, start_ts, end_ts, msg_types,
+                                    limit=push_limit, desc=bool(push_limit)):
             msg = api["row_to_message"](
                 row, chat_id, decrypted_dir, parse_xml=parse_xml,
                 sender_map=sender_map, own_wxid=wxid, name2id=name2id)
@@ -440,11 +474,8 @@ def poll_window(decrypted_dir: str, start_ts: int, end_ts: int = None,
                 h = table[4:]
                 chat_id = md5_to_id.get(h) or md5_to_id.get(h.lower())                     or f"unknown_{h[:8]}"
                 is_group = chat_id.endswith("@chatroom")
-                try:
-                    sender_map = api["build_sender_map"](conn, table,
-                                                         own_wxid=wxid, chat_id=chat_id)
-                except sqlite3.Error:
-                    sender_map = {}
+                sender_map = _sender_map_cached(api, sh["db_path"], conn, table,
+                                                wxid, chat_id)
                 for row in _rows_from_shard(sh["db_path"], table, start_ts, end_ts, None):
                     msg = api["row_to_message"](
                         row, chat_id, decrypted_dir, parse_xml=parse_xml,
