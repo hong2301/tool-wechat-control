@@ -243,7 +243,9 @@ REPLY_DEFAULTS = {
     # 白名单：私聊必回 / 群聊提到必回、否则按概率
     "dm": [],
     "groups": [],
-    "group_reply_probability": 0.33,
+    "group_reply_probability": 0.1,      # 其他群消息（没 @ 也没提到名字）
+    "mention_probability": 0.3,          # 群里只提到名字（没 @）
+    "group_cooldown_seconds": 10,        # 同群回复后的冷却秒数
     # 按群覆盖概率：{"群名或chat_id": 0.2}；没配的群用上面那个全局值
     "group_probability": {},
     "reply_when_mentioned": True,

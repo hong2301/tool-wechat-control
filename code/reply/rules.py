@@ -77,30 +77,51 @@ def _in_list(chat_id: str, name: str, items: list) -> bool:
     return False
 
 
-def _mentions_me(msg: dict, self_name: str) -> bool:
-    """文本里出现自己的名字就算（@salingo / 直接 salingo / @Salingo 都行）。
+def _at_me(msg: dict, self_name: str) -> bool:
+    """是不是**真的 @ 我**（文本里有 ``@名字``）。
 
-    大小写不敏感：微信 @ 出来的显示名常是首字母大写（``@Salingo``），而配置里
-    多半写小写，精确比较会漏掉。另注意微信 @ 后跟的是 U+2005（四分之一空格），
-    不影响「包含」判断。
+    微信 @ 出来的形式是 ``@Salingo ``（@+显示名+四分之一空格），
+    所以判 ``"@name" in text`` 就够，大小写不敏感。
     """
     text = str((msg or {}).get("text") or "").casefold()
     name = str(self_name or "").strip().casefold()
-    return bool(name) and (name in text)
+    return bool(name) and (("@" + name) in text)
 
 
-def _mentioned_recently(messages: list, self_name: str) -> bool:
-    """最近这串「还没被我回复的」消息里，有没有人 @ 我 / 提到我。
+def _mentions_me(msg: dict, self_name: str) -> bool:
+    """提到了我的名字，但**不是 @**（比如「夸 salingo 可以」）。
 
-    只看最后一条会漏：群里 @ 完经常有人插话，最后一条就不是 @ 了。
-    所以从后往前扫，遇到我方消息就停（那之前的已经处理过）。
+    @ 和「提到名字」是两档概率：@ 必回，只提到走 mention_probability。
+    """
+    text = str((msg or {}).get("text") or "").casefold()
+    name = str(self_name or "").strip().casefold()
+    if not name:
+        return False
+    if ("@" + name) in text:          # 是 @，不算"只提到"
+        return False
+    return name in text
+
+
+def _scan_tail(messages: list, pred) -> bool:
+    """从后往前扫「还没被我回复的」消息，命中 pred 就 True。
+
+    只看最后一条会漏：@ 完经常有人插话，最后一条就不是 @ 了。
+    遇到我方消息就停（那之前的已经处理过）。
     """
     for m in reversed(messages or []):
         if (m or {}).get("side") == "me":
             break
-        if _mentions_me(m, self_name):
+        if pred(m):
             return True
     return False
+
+
+def _at_recently(messages: list, self_name: str) -> bool:
+    return _scan_tail(messages, lambda m: _at_me(m, self_name))
+
+
+def _mentioned_recently(messages: list, self_name: str) -> bool:
+    return _scan_tail(messages, lambda m: _mentions_me(m, self_name))
 
 
 def decide(chat_id: str, chat_name: str, is_group: bool,
@@ -140,11 +161,15 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
         groups = rules.get("groups") or []
         if not groups or not _in_list(chat_id, name, groups):
             return _no("群聊不在白名单")
-        if rules.get("reply_when_mentioned", True) and                 _mentioned_recently(messages, self_name):
-            pass                      # 提到我 → 必回
+        if rules.get("reply_when_mentioned", True) and                 _at_recently(messages, self_name):
+            pass                      # 真 @ 我 → 必回
+        elif _mentioned_recently(messages, self_name):
+            # 只提到名字（没 @）→ 走 mention_probability
+            prob = float(rules.get("mention_probability", 0.3) or 0)
+            if prob <= 0 or random.random() >= prob:
+                return _no(f"提到名字概率未命中（{prob:.0%}）")
         else:
-            # 概率支持按群覆盖：group_probability = {"群名或chat_id": 0.2}
-            # 没配就退回全局 group_reply_probability
+            # 其他群消息 → 全局 group_reply_probability，可按群覆盖
             per_group = rules.get("group_probability") or {}
             raw = (per_group.get(name) or per_group.get(chat_id)
                    or rules.get("group_reply_probability", 0) or 0)

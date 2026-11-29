@@ -154,6 +154,21 @@ def _retry_blocked(chat_id: str) -> bool:
     return int(info.get("next_at") or 0) > int(time.time())
 
 
+def _last_reply_at(chat_id: str) -> int:
+    """这个会话上次「发送成功」的时间戳（用于群聊冷却）。"""
+    st = _read_state()
+    return int((st.get("last_reply_at") or {}).get(chat_id) or 0)
+
+
+def _set_reply_at(chat_id: str) -> None:
+    st = _read_state()
+    st.setdefault("last_reply_at", {})[chat_id] = int(time.time())
+    if len(st["last_reply_at"]) > 500:
+        for k in list(st["last_reply_at"])[:100]:
+            st["last_reply_at"].pop(k, None)
+    _write_state(st)
+
+
 def _mark_handled(chat_id: str, last_ts: int) -> None:
     if not last_ts:
         return
@@ -380,6 +395,16 @@ def reply_once(dry_run: bool = False,
         if _retry_blocked(chat_id):
             # 上次发送失败，还没到重试时间 —— 静默等（不打日志，避免每秒刷屏）
             continue
+
+        # 群聊冷却：群里一直在说话时不至于每条都去碰概率（用户要的 10 秒）
+        _cd = int(rules.get("group_cooldown_seconds") or 0)
+        if is_group and _cd:
+            _last = _last_reply_at(chat_id)
+            if _last and time.time() - _last < _cd:
+                skipped.append({"chat_id": chat_id, "chat_name": chat_name,
+                                "reason": f"冷却中（{_cd}s）"})
+                log.debug("跳过 %s：冷却中（%ds 内刚回过）", chat_name, _cd)
+                continue
         if _already_handled(chat_id, last_ts):
             # 处理过也要把它取走：monitor 在时间窗口内会持续把这条消息写回
             # pending，不清理就会每轮空转（日志刷屏、pending 永不消失）。
@@ -473,6 +498,7 @@ def reply_once(dry_run: bool = False,
                 _mark_handled(chat_id, last_ts)
                 _clear_retry(chat_id)
                 _clear_reply_cache(chat_id)
+                _set_reply_at(chat_id)
                 threading.Thread(target=_delayed_done,
                                  args=(chat_id, settle, last_ts), daemon=True).start()
             else:
