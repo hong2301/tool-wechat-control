@@ -146,12 +146,68 @@ def _wechat_windows(desktop: str) -> list:
     return [w for w in desk.windows(desktop) if w["pid"] in pids]
 
 
+_READY = {}          # 缓存「窗口已就绪」：{'hwnd':..., 'rect':{...}}
+_RECT_TOL = 8        # 位置允许的误差（像素）
+
+
+def _target_side_rect() -> dict:
+    work = _primary_work_area() or {}
+    if not work:
+        return {}
+    side = str(config.load_config().get("window_side") or "right").lower()
+    half = work["width"] // 2
+    x = work["left"] if side == "left" else work["left"] + half
+    return {"left": x, "top": work["top"], "right": x + half,
+            "bottom": work["top"] + work["height"],
+            "width": half, "height": work["height"]}
+
+
+def _rect_ok(cur: dict, tgt: dict) -> bool:
+    if not cur or not tgt:
+        return False
+    return (abs(cur["left"] - tgt["left"]) <= _RECT_TOL and
+            abs(cur["top"] - tgt["top"]) <= _RECT_TOL and
+            abs(cur["width"] - tgt["width"]) <= _RECT_TOL and
+            abs(cur["height"] - tgt["height"]) <= _RECT_TOL)
+
+
+def _cached_ready():
+    """上次就绪的窗口如果还在、位置还对，直接复用它。
+
+    reply 是常驻进程，每发一条消息都完整走一遍 init_window（找窗口 + 激活
+    + 移动 + 多次 sleep）约 0.95s。大部分时候窗口根本没动过。
+    """
+    h = _READY.get("hwnd")
+    if not h:
+        return None
+    try:
+        if not ctypes.windll.user32.IsWindow(ctypes.c_void_p(int(h))):
+            return None
+    except Exception:
+        return None
+    cur = desk.rect(h)
+    if not cur or not desk.is_visible(h):
+        return None
+    if not _rect_ok(cur, _target_side_rect()):
+        return None
+    return {"hwnd": h, "desktop": desk.desktop_of(h), "rect": cur,
+            "moved": False, "cached": True}
+
+
 def init_window() -> dict:
     """微信窗口初始化。
 
     Returns:
         data = ``{hwnd, desktop, rect, moved, windows}``
     """
+    # 0. 窗口没动过就直接复用 —— 一次省掉「枚举全部进程 + 查账号目录 +
+    #    恢复显示 + 移动窗口」约 1 秒。窗口还在就说明进程还在、也还登录着；
+    #    微信重启/窗口关掉时 IsWindow 会失败，自然退回完整流程。
+    _hit = _cached_ready()
+    if _hit:
+        log.debug("窗口已就绪（缓存命中）hwnd=%s", _hit["hwnd"])
+        return ok(f"微信窗口就绪（{_hit['desktop']}，缓存）", _hit)
+
     # 1. 启动 + 登录
     proc = wx_process.check()
     if not proc["ok"]:
@@ -239,5 +295,7 @@ def init_window() -> dict:
         "closed_embedded_page": closed_page,
         "windows": wins,
     }
+    global _READY
+    _READY = {"hwnd": hwnd, "rect": rect}
     return ok(f"微信窗口就绪（{desktop_name}，{side} 半屏 "
               f"{rect['width']}x{rect['height']}）", data)

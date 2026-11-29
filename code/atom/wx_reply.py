@@ -27,7 +27,7 @@ def _hwnd(hwnd: int = None) -> int:
     return h or 0
 
 
-def send_text(text: str, hwnd: int = None, wait: float = 0.4) -> dict:
+def send_text(text: str, hwnd: int = None, wait: float = 0.12) -> dict:
     """在当前聊天输入框里发送一段文本。
 
     Args:
@@ -47,11 +47,11 @@ def send_text(text: str, hwnd: int = None, wait: float = 0.4) -> dict:
     text = str(text)
     log.info("发送文本 %d 字", len(text))
     # 不预先清空（退格会让输入框失焦）；聊天输入框发完会自动清空
-    ok_type = wx_input.type_text(h, text, per_char=0.05)
+    ok_type = wx_input.type_text(h, text, per_char=0.02)
     if not ok_type:
         return fail(EC.ERR_INPUT, "输入文本失败（窗口消息未送达）")
     # 输入完等输入框状态稳定，再回车发送
-    time.sleep(0.4)
+    time.sleep(0.15)
     wx_input.press_enter(h)
     time.sleep(wait)
 

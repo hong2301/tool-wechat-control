@@ -28,7 +28,7 @@ def _hwnd(hwnd: int = None) -> int:
     return h or 0
 
 
-def load_chat(name: str, hwnd: int = None, wait: float = 0.9) -> dict:
+def load_chat(name: str, hwnd: int = None, wait: float = 0.45) -> dict:
     """点击搜索框、输入名字、回车打开对应聊天。
 
     Args:
@@ -55,7 +55,7 @@ def load_chat(name: str, hwnd: int = None, wait: float = 0.9) -> dict:
         if desk.point_in_window(h, pt0):
             cx, cy = desk.point_to_client(h, pt0)
             wx_input.click(h, cx, cy)
-            time.sleep(0.2)
+            time.sleep(0.10)
         else:
             log.warning("点位 chat_icon %s 不在窗口内，跳过", pt0)
 
@@ -64,11 +64,11 @@ def load_chat(name: str, hwnd: int = None, wait: float = 0.9) -> dict:
                     f"点位 chat_search {pt1} 不在微信窗口内（窗口/分辨率变了？）")
     cx, cy = desk.point_to_client(h, pt1)
     wx_input.click(h, cx, cy)
-    time.sleep(0.25)
+    time.sleep(0.10)
     wx_input.type_text(h, str(name))
-    time.sleep(0.5)
+    time.sleep(0.20)
     wx_input.press_enter(h)
-    time.sleep(max(0.5, wait - 0.5))
+    time.sleep(max(0.2, wait - 0.2))
 
     # 回车后如果冒出了「搜一搜」= 没匹配到聊天（退化成网络搜索）
     from . import wx_window as _ww
