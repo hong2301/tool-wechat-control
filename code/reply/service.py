@@ -32,6 +32,7 @@ from . import client, rules as rules_mod
 log = get_logger(__name__)
 
 MAX_SEND_RETRIES = 3        # 发送失败最多重试几次
+MAX_HANDLE_SECONDS = 180    # 单轮处理的上限秒数，超了就放弃这一轮（防卡死）
 RETRY_DELAY_SEC = 30        # 失败后隔多久再试（避免每秒狂调 AI）
 CONTEXT_LIMIT = 12          # 送给 salingo 的最近消息条数
 REPLY_SETTLE_S = 12         # 回复发送后保持 replying 的秒数（等微信 checkpoint）
@@ -247,6 +248,28 @@ def _context(chat_name: str, is_group: bool, messages: list) -> dict:
     }
 
 
+def _force_clear_replying() -> int:
+    """把 state 里所有 replying 清掉（不推进 done，下一轮会重新进 pending）。
+
+    用途：「本轮处理卡死」的兜底。client.ask 或微信窗口操作万一无限阻塞，
+    主循环靠 join 超时放弃这一轮，这里把状态复位，保证下一轮还能继续干活。
+    """
+    from code.common.paths import data_dir
+    from code.func import f_monitor as fm
+    try:
+        sp = os.path.join(data_dir(), "reply_state.json")
+        state = fm._load_state(sp)
+        n = len(state.get("replying") or {})
+        if n:
+            log.warning("强制清空 %d 个 replying（上一轮处理卡死）", n)
+            state["replying"] = {}
+            fm._save_state(sp, state)
+        return n
+    except Exception:
+        log.exception("清理 replying 失败")
+        return 0
+
+
 def reply_loop(interval: float = 0.2,
                stop_event=None,
                **kwargs) -> dict:
@@ -262,17 +285,36 @@ def reply_loop(interval: float = 0.2,
     """
     rounds = 0
     all_handled, all_skipped = [], []
-    log.info("回复循环启动 interval=%ss", interval)
+    log.info("回复循环启动 interval=%ss（单轮上限 %ss）", interval, MAX_HANDLE_SECONDS)
     while True:
         if stop_event is not None and stop_event.is_set():
             break
-        try:
-            r = reply_once(**kwargs)
+        # 每轮放进线程跑，主线程 join 超时 —— 这样 client.ask / 微信窗口
+        # 万一无限阻塞，整个服务也不会永远停在那一轮（之前卡过 40 分钟）。
+        box = {}
+
+        def _one_round(box=box):
+            try:
+                box["r"] = reply_once(**kwargs)
+            except Exception as e:
+                box["err"] = e
+
+        th = threading.Thread(target=_one_round, daemon=True)
+        th.start()
+        th.join(MAX_HANDLE_SECONDS)
+        if th.is_alive():
+            log.warning("本轮处理超过 %ss 未结束，放弃这一轮（线程留在后台）",
+                        MAX_HANDLE_SECONDS)
+            _force_clear_replying()
             rounds += 1
-            all_handled.extend(r.get("handled") or [])
-            all_skipped.extend(r.get("skipped") or [])
-        except Exception:
-            log.exception("回复循环异常")
+        else:
+            if "err" in box:
+                log.exception("回复循环异常", exc_info=box["err"])
+            else:
+                r = box.get("r") or {}
+                rounds += 1
+                all_handled.extend(r.get("handled") or [])
+                all_skipped.extend(r.get("skipped") or [])
         if stop_event is not None:
             if stop_event.wait(interval):
                 break

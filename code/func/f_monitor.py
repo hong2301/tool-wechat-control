@@ -117,13 +117,23 @@ def _replace_retry(tmp: str, path: str, tries: int = 10, delay: float = 0.05) ->
         raise last
 
 
-def _build_name_map(decrypted_dir: str) -> dict:
+def _build_name_map(decrypted_dir: str, quiet: bool = False) -> dict:
     """``{wxid/chatroom_id: 显示名}``。
 
     先用联系人表铺底（session 空的账号也能拿到昵称），再叠会话列表。
     **必须在循环里定期重建**：运行期间新加的好友/新拉进的群不会自动出现，
     chat_name 会退化成 ``xxx@chatroom``，白名单按名字就匹配不上。
+
+    ``quiet=True`` 时把 wx_contact 的 info 日志压掉（`chats()` 会打
+    「会话数: N」，60 秒一条、一天 1440 条，纯噪音）。
     """
+    import logging as _logging
+    _lg = None
+    _old_level = None
+    if quiet:
+        _lg = _logging.getLogger("wxctrl.atom.wx_contact")
+        _old_level = _lg.level
+        _lg.setLevel(_logging.WARNING)
     out = {}
     try:
         for c in wx_contact.contacts(decrypted_dir):
@@ -137,6 +147,9 @@ def _build_name_map(decrypted_dir: str) -> dict:
                 out[c["username"]] = c.get("display_name") or c["username"]
     except Exception:
         log.warning("读取会话列表失败")
+    finally:
+        if _lg is not None and _old_level is not None:
+            _lg.setLevel(_old_level)
     return out
 
 
@@ -320,7 +333,7 @@ def monitor(interval: int = DEFAULT_INTERVAL,
                 # 才能拿到显示名，否则白名单按名字永远匹配不上。
                 if time.time() - last_map_refresh >= NAME_MAP_TTL:
                     try:
-                        _new = _build_name_map(decrypted)
+                        _new = _build_name_map(decrypted, quiet=True)
                         # 只在「出现了之前没有的会话」时记一行：新加的好友 /
                         # 新拉进的群都靠这个才算真正生效，平时静默不刷屏。
                         _added = set(_new) - set(chats)
