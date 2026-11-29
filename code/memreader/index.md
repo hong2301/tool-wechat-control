@@ -40,6 +40,35 @@
 
 **所以下一步必须测「对方发来的消息」**——这是路线 A 能否成立的判据。
 
+## 已解决：扫描速度
+
+| 阶段 | 耗时 | 说明 |
+|---|---|---|
+| 全进程 342MB 逐字节扫 | 6~7 s | 不可用 |
+| `scan_records` 改 anchor 定位 | **0.8 s** | `find(b"wxid_")` / `find(b"@chatroom")` 再往回 240 字节找记录头 |
+| `discover()` 只记「含消息的区域」 | 0.8 s | 10 个区域 / 23.8MB |
+| **`poll()` 只扫这 10 个区域** | **85 ms** | 可以 0.2 秒一轮 |
+
+关键优化（`proto.scan_records`）：
+
+```python
+# 原来：逐字节扫（23.8MB → 3.1 秒）
+i = 0
+while i < n:
+    if buf[i] != 0x08: i += 1; continue
+    ...
+
+# 现在：消息记录里必有 chat_id（wxid_xxx 或 xxx@chatroom）
+for pat in (b"wxid_", b"@chatroom"):
+    pos = buf.find(pat)              # C 实现，几 ms
+    while pos >= 0:
+        for off in range(max(0, pos-240), pos):   # 往回找记录头
+            if buf[off] == 0x08 and parse_record(buf, off): ...
+        pos = buf.find(pat, pos+1)
+```
+
+实测 4 个区域：2085ms → 35ms，**去重后结果完全一致（漏=0 多=0）**。
+
 ## 待验证（卡在这）
 
 请对方（泰运长临 / 卷心菜）发一条**独特字符串**，例如 `RECVMARK1234`，然后：
