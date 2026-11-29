@@ -4,6 +4,7 @@
 param(
     [string]$TargetDir = "C:\Program Files\微信控制器",
     [string]$StageDir  = "$env:TEMP\wxctrl_stage",
+    [string[]]$Only = @(),  # 只换这几个（空 = 三个全换）
     [switch]$NoStop,        # 只拷文件，不停/不起进程
     [switch]$KeepBackup     # 备份保留在 <TargetDir>\.bak\ 而不是 %TEMP%
 )
@@ -15,6 +16,7 @@ param(
 #        cp <共享盘>/dist/wechat_*.exe "$TEMP/wxctrl_stage/"
 #   2) 提权跑本脚本：
 #        powershell -Verb RunAs -File deploy.ps1
+#      只换一个：powershell -Verb RunAs -File deploy.ps1 -Only wechat_reply.exe
 #
 # 为什么不直接从共享盘拷：
 #   · 提权进程看不到 Z: 这种用户映射盘
@@ -29,7 +31,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$Exes = @("wechat_ctrl.exe", "wechat_monitor.exe", "wechat_reply.exe")
+$AllExes = @("wechat_ctrl.exe", "wechat_monitor.exe", "wechat_reply.exe")
+$Exes = if ($Only.Count -gt 0) {
+    if ($Only -contains "all") { $AllExes } else { $Only }
+} else { $AllExes }
 $Out  = "$env:TEMP\wxctrl_deploy.log"
 
 function L($m) { $m | Out-File $Out -Append -Encoding utf8 }
