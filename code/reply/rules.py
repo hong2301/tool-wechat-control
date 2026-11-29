@@ -173,9 +173,14 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
     # 敏感内容
     sens = rules.get("sensitive") or {}
     if sens.get("enabled", True) and sens.get("action", "log_only") == "log_only":
-        text = str(last.get("text") or "")
-        for kw in sens.get("keywords") or []:
-            if kw and kw in text:
-                return _no(f"敏感内容命中「{kw}」（只记录不自动回）", log_only=True)
+        # 同样要看整段未回复的消息：转账/红包常常夹在中间，只看最后一条会漏
+        for m in reversed(messages or []):
+            if (m or {}).get("side") == "me":
+                break
+            text = str((m or {}).get("text") or "")
+            for kw in sens.get("keywords") or []:
+                if kw and kw in text:
+                    return _no(f"敏感内容命中「{kw}」（只记录不自动回）",
+                               log_only=True)
 
     return {"reply": True, "reason": "通过全部规则", "log_only": False}
