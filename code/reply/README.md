@@ -42,12 +42,11 @@ python -c "from reply.service import reply_once; print(reply_once(dry_run=True))
 | `max_age_minutes` | `10` | 只回最近 N 分钟的消息 |
 | `skip_keywords` | 公众号/服务号/文件传输助手… | 会话名命中就跳过 |
 | `skip_chat_ids` | `[]` | 精确拉黑（优先于白名单） |
-| `sensitive` | 转账/红包/密码/身份证… | 命中只记录不自动回 |
 | `max_replies_per_hour` | `5` | 同一会话每小时上限 |
 | `reply_if_last_is_me` | `false` | 最后一句是自己时是否也回 |
 | `self_name` | `salingo` | 自己的微信名 |
 
-判断顺序：开关 → 拉黑 → 关键词 → 白名单 → 私聊/群聊（概率/@）→ 最后一句是否我
+判断顺序：开关 → 拉黑 → 关键词 → 时间 → 白名单 → 私聊/群聊（概率/@）→ 最后一句是否我
 → 太旧 → 频率。
 
 ## 会话状态（重要）
