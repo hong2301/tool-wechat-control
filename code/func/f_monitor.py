@@ -320,7 +320,14 @@ def monitor(interval: int = DEFAULT_INTERVAL,
                 # 才能拿到显示名，否则白名单按名字永远匹配不上。
                 if time.time() - last_map_refresh >= NAME_MAP_TTL:
                     try:
-                        chats = _build_name_map(decrypted)
+                        _new = _build_name_map(decrypted)
+                        # 只在「出现了之前没有的会话」时记一行：新加的好友 /
+                        # 新拉进的群都靠这个才算真正生效，平时静默不刷屏。
+                        _added = set(_new) - set(chats)
+                        if _added:
+                            log.info("名字映射更新：新增 %d 个会话 %s", len(_added),
+                                     list(_added)[:3])
+                        chats = _new
                         last_map_refresh = time.time()
                     except Exception:
                         log.warning("重建名字映射失败，继续用旧的")
