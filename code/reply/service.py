@@ -218,13 +218,13 @@ def _context(chat_name: str, is_group: bool, messages: list) -> dict:
     }
 
 
-def reply_loop(interval: int = 1,
+def reply_loop(interval: float = 0.2,
                stop_event=None,
                **kwargs) -> dict:
     """常驻回复循环：每 ``interval`` 秒跑一次 :func:`reply_once`。
 
     Args:
-        interval: 轮询间隔（秒），默认 5
+        interval: 轮询间隔（秒，支持小数），默认 0.2
         stop_event: ``threading.Event``，set 后退出
         **kwargs: 透传给 reply_once（dry_run / rules_path / timeout_ms / max_chats）
 

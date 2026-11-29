@@ -423,7 +423,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser("monitor", help="常驻监听新消息，写待回复 CSV")
-    p.add_argument("--interval", type=int, default=1, help="轮询间隔秒（默认 1）")
+    p.add_argument("--interval", type=float, default=0.3,
+                   help="轮询间隔秒，支持小数（默认 0.3）")
     p.add_argument("--window", type=int, default=300, help="每次解析的时间窗口秒（默认 300=5分钟）")
     p.add_argument("--self-name", default=None,
                    help="自己的微信名，默认读 ~/.wechat_controller/reply.json 的 self_name")

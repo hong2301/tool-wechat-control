@@ -202,7 +202,7 @@ def monitor(interval: int = DEFAULT_INTERVAL,
     Returns:
         data = ``{out_path, state_path, rounds, pending, replying, chats}``
     """
-    interval = max(1, int(interval))
+    interval = max(0.1, float(interval))     # 支持 0.2/0.3 这种亚秒间隔
     window = max(10, int(window))
     if not self_name:
         try:
@@ -250,6 +250,7 @@ def monitor(interval: int = DEFAULT_INTERVAL,
     rounds = 0
     last_src_mtime = -1.0
     first = True
+    first_wrote = False          # 首轮一定落盘（建文件）
 
     log.info("监听启动 interval=%ss window=%ss ttl=%ss self=%r",
              interval, window, pending_ttl, self_name)
@@ -337,8 +338,13 @@ def monitor(interval: int = DEFAULT_INTERVAL,
                             state[scope].pop(cid, None)
                             expired.append(cid)
 
-                _write_csv(out_path, state)
-                _save_state(state_path, state)
+                # 无变化时不写盘：0.2 秒一轮的话，每秒写 10 次 state+csv
+                # 是纯浪费（每次约 2.8ms）。只有重算过 / 有淘汰 / 首轮才落盘。
+                dirty = bool(changed or expired or first_wrote is False)
+                if dirty:
+                    _write_csv(out_path, state)
+                    _save_state(state_path, state)
+                    first_wrote = True
 
                 if touched and on_new:
                     try:

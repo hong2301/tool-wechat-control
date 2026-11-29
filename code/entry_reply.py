@@ -26,7 +26,8 @@ log = get_logger(__name__)
 def run() -> int:
     ap = argparse.ArgumentParser(prog="wechat_reply",
                                  description="常驻自动回复（只监听待回复列表）")
-    ap.add_argument("--interval", type=int, default=1, help="轮询间隔秒（默认 1）")
+    ap.add_argument("--interval", type=float, default=0.2,
+                    help="轮询间隔秒，支持小数（默认 0.2）")
     ap.add_argument("--dry-run", action="store_true", help="只生成不发送")
     ap.add_argument("--timeout", type=int, default=90, help="等 salingo 的秒数（默认 90）")
     ap.add_argument("--rules", help="规则文件（默认个人目录 reply.json）")
