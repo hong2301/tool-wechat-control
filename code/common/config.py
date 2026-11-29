@@ -251,12 +251,6 @@ REPLY_DEFAULTS = {
         "微信支付", "腾讯", "通知",
     ],
     "skip_chat_ids": [],
-    "sensitive": {
-        "enabled": True,
-        "keywords": ["转账", "红包", "银行卡", "密码", "身份证", "验证码",
-                     "地址", "电话", "汇款", "借条"],
-        "action": "log_only",
-    },
     "max_replies_per_hour": 5,
     "reply_if_last_is_me": False,
     "reply_settle_seconds": 12,
@@ -266,7 +260,6 @@ REPLY_DEFAULTS = {
 def load_reply_config() -> dict:
     """读回复配置；首次从项目里的 reply/rules.json 迁移一份到个人目录。"""
     cfg = dict(REPLY_DEFAULTS)
-    cfg["sensitive"] = dict(REPLY_DEFAULTS["sensitive"])
     p = reply_config_path()
     if os.path.isfile(p):
         data = _load_json(p, {}) or {}
@@ -289,7 +282,7 @@ def load_reply_config() -> dict:
             if "reply_when_mentioned" in wl:
                 cfg["reply_when_mentioned"] = wl["reply_when_mentioned"]
         for k in ("enabled", "self_name", "max_age_minutes", "skip_keywords",
-                  "skip_chat_ids", "sensitive", "max_replies_per_hour",
+                  "skip_chat_ids", "max_replies_per_hour",
                   "reply_if_last_is_me", "reply_settle_seconds", "peer"):
             if k in data:
                 cfg[k] = data[k]

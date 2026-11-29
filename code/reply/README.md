@@ -11,7 +11,7 @@
 reply/
 ├── peer_rpc/      克隆的 peer-rpc（Node，原样；直连 broker 的同步 RPC）
 ├── rules.json     判断规则（改这里调行为，不动代码）
-├── rules.py       规则引擎：白名单 / 概率 / @ / 敏感 / 时间 / 频率
+├── rules.py       规则引擎：白名单 / 概率 / @ / 时间 / 频率
 ├── client.py      问 salingo（子进程调 peer-rpc，同步拿回复）
 └── service.py     主流程：待回复 → 规则 → salingo → 发回微信
 ```
@@ -48,7 +48,7 @@ python -c "from reply.service import reply_once; print(reply_once(dry_run=True))
 | `self_name` | `salingo` | 自己的微信名 |
 
 判断顺序：开关 → 拉黑 → 关键词 → 白名单 → 私聊/群聊（概率/@）→ 最后一句是否我
-→ 太旧 → 频率 → 敏感内容。
+→ 太旧 → 频率。
 
 ## 会话状态（重要）
 
@@ -102,5 +102,4 @@ client.available()      # node / peer-rpc.js 是否就绪
 - [ ] `max_age_minutes`：10 分钟是否合适
 - [ ] `max_replies_per_hour`：5 次/小时是否合适
 - [ ] 群聊回复概率：0.3 是否合适
-- [ ] 敏感内容：`log_only` 命中后是否要给人发提醒
 - [ ] 白名单里还要加哪些个人/群

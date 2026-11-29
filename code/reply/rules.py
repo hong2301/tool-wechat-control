@@ -9,7 +9,6 @@
 4. 最后一句是自己发的（``reply_if_last_is_me=false`` 时跳过）
 5. 消息太旧（``max_age_minutes``）
 6. 该会话每小时回复次数超限（``max_replies_per_hour``）
-7. 敏感内容（命中关键词 → ``log_only`` 只记录）
 
     decide(chat_id, chat_name, is_group, messages, state, rules)
         → {"reply": bool, "reason": str, "log_only": bool}
@@ -171,16 +170,6 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
             return _no(f"该会话一小时已回 {len(recent)} 次（上限 {limit}）")
 
     # 敏感内容
-    sens = rules.get("sensitive") or {}
-    if sens.get("enabled", True) and sens.get("action", "log_only") == "log_only":
-        # 同样要看整段未回复的消息：转账/红包常常夹在中间，只看最后一条会漏
-        for m in reversed(messages or []):
-            if (m or {}).get("side") == "me":
-                break
-            text = str((m or {}).get("text") or "")
-            for kw in sens.get("keywords") or []:
-                if kw and kw in text:
-                    return _no(f"敏感内容命中「{kw}」（只记录不自动回）",
-                               log_only=True)
-
+    # 没有敏感词这一层：危险动作靠白名单 + 频率上限 + 模型自己的边界兜，
+    # 用关键词判会把正常对话也拦掉（群里聊「密码」不该不回）。
     return {"reply": True, "reason": "通过全部规则", "log_only": False}

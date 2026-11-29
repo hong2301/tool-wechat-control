@@ -221,7 +221,7 @@ dist/wechat_reply.exe          # 自动回复（常驻，只监听待回复列�
 ```
 
 - 重新打包：`python code/build_exe.py all`（或 ctrl / monitor / reply 单个）
-- 回复规则在 `~/.wechat_controller/reply.json`（白名单 / 群聊概率 / 提到必回 / 敏感词 / 时间 / 频率 / peer 地址）
+- 回复规则在 `~/.wechat_controller/reply.json`（白名单 / 群聊概率 / 提到必回 / 时间 / 频率 / peer 地址）
 - 微信窗口停哪边：`config.json` 的 `window_side`（`right` 默认 / `left`）
 - `wechat_reply.exe` 需要系统 node（peer-rpc 是 Node 脚本）
 
