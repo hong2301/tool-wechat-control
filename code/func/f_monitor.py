@@ -23,6 +23,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import sqlite3
 import time
 from datetime import datetime
 
@@ -35,6 +36,7 @@ log = get_logger(__name__)
 DEFAULT_INTERVAL = 1        # 轮询间隔（秒）
 DEFAULT_WINDOW = 300        # 只看最近 5 分钟
 DEFAULT_TTL = 600           # 待回复/回复中超过 10 分钟淘汰
+FULL_SCAN_EVERY = 30        # 每 30 秒强制全量一次，兜住 session 表没更新的情况
 DEFAULT_SELF_NAME = "salingo"
 
 STATUS_IDLE = "idle"
@@ -112,6 +114,31 @@ def _replace_retry(tmp: str, path: str, tries: int = 10, delay: float = 0.05) ->
         log.warning("os.replace 失败，已直接覆盖写入: %s", path)
     except OSError:
         raise last
+
+
+def _session_last_ts(decrypted_dir: str) -> dict:
+    """``{chat_id: last_timestamp}``，来自 session.db。
+
+    用来判断「哪些会话有新消息」，只解析这些会话的 Msg_ 表（14 张 → 1~2 张）。
+    读不到就返回空 dict（调用方会退回全量）。
+    """
+    p = os.path.join(decrypted_dir, "session", "session.db")
+    if not os.path.isfile(p):
+        return {}
+    out = {}
+    try:
+        conn = sqlite3.connect(p)
+        try:
+            for uname, ts in conn.execute(
+                    "SELECT username, last_timestamp FROM SessionTable"):
+                if uname and ts:
+                    out[str(uname)] = int(ts)
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        log.warning("读 session.db 失败（将退回全量扫描）: %s", e)
+        return {}
+    return out
 
 
 def _load_state(path: str) -> dict:
@@ -251,6 +278,8 @@ def monitor(interval: int = DEFAULT_INTERVAL,
     last_src_mtime = -1.0
     first = True
     first_wrote = False          # 首轮一定落盘（建文件）
+    seen_session_ts = {}         # 上轮各会话的 last_timestamp
+    last_full_scan = 0.0         # 上次全量扫描时间
 
     log.info("监听启动 interval=%ss window=%ss ttl=%ss self=%r",
              interval, window, pending_ttl, self_name)
@@ -278,14 +307,34 @@ def monitor(interval: int = DEFAULT_INTERVAL,
                 changed = first or src_mtime != last_src_mtime
                 touched = []
 
+                # 增量：只解析「session 表里 last_timestamp 变了的会话」。
+                # 三层兜底防漏：
+                #   ① 首轮 / 每 FULL_SCAN_EVERY 秒 → 全量
+                #   ② session 表读不出来 → 全量
+                #   ③ 消息库 mtime 变了但 session 一个都没变（异常）→ 全量
+                only_chats = None
+                if changed and not first:
+                    full_due = (time.time() - last_full_scan) >= FULL_SCAN_EVERY
+                    sess = _session_last_ts(decrypted)
+                    if full_due or not sess:
+                        only_chats = None
+                    else:
+                        hits = [cid for cid, ts in sess.items()
+                                if ts > seen_session_ts.get(cid, 0)]
+                        only_chats = hits if hits else None
+                    seen_session_ts = sess
+                    if only_chats is None:
+                        last_full_scan = time.time()
+
                 if changed:
                     r = wx_source.resolve_default()
                     if r["ok"]:
                         decrypted = r["data"]["decrypted_dir"]
 
-                    msgs = wx_message.poll_window(decrypted, now - window, now,
-                                                  wxid=wxid, name_map=chats,
-                                                  resolve_media=False)
+                    msgs = wx_message.poll_window(
+                        decrypted, now - window, now, wxid=wxid, name_map=chats,
+                        resolve_media=False, only_chats=only_chats,
+                        latest_only=True)     # 监听只要每个会话的最后一条
 
                     # 按会话聚合：最后一条消息 + 是否有消息
                     per_chat = {}

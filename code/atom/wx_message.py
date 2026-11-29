@@ -446,7 +446,8 @@ def chat_id_from_table(db_path: str, table: str) -> Optional[str]:
 # ---------------------------------------------------------------------------
 def poll_window(decrypted_dir: str, start_ts: int, end_ts: int = None,
                 wxid: str = None, name_map: dict = None,
-                parse_xml: bool = True, resolve_media: bool = False) -> List[dict]:
+                parse_xml: bool = True, resolve_media: bool = False,
+                only_chats: list = None, latest_only: bool = False) -> List[dict]:
     """取 ``[start_ts, end_ts]`` 内所有会话的消息（按时间升序）。
 
     与 :func:`load_chat_messages` 的区别：
@@ -457,6 +458,9 @@ def poll_window(decrypted_dir: str, start_ts: int, end_ts: int = None,
 
     Args:
         name_map: ``{chat_id: 显示名}``，传进来可避免每条消息都查联系人库
+        only_chats: 只解析这些会话的 ``Msg_`` 表（增量用；None = 全部）
+        latest_only: 每个会话只取**最新一条**（监听只要"最后一句是谁说的"）。
+            走 SQL ``ORDER BY create_time DESC LIMIT 1``，不再解析整张表
 
     Returns:
         消息列表（字段同 :func:`load_chat_messages`），已按时间升序。
@@ -470,13 +474,21 @@ def poll_window(decrypted_dir: str, start_ts: int, end_ts: int = None,
         try:
             mapping = api["load_name2id"](conn)
             md5_to_id = {wx_source.md5_chat(u): u for u in mapping.values()}
+            only_md5 = None
+            if only_chats is not None:
+                only_md5 = {wx_source.md5_chat(c) for c in only_chats}
             for table in sh["chat_tables"]:
                 h = table[4:]
+                if only_md5 is not None and h not in only_md5:
+                    continue
                 chat_id = md5_to_id.get(h) or md5_to_id.get(h.lower())                     or f"unknown_{h[:8]}"
                 is_group = chat_id.endswith("@chatroom")
                 sender_map = _sender_map_cached(api, sh["db_path"], conn, table,
                                                 wxid, chat_id)
-                for row in _rows_from_shard(sh["db_path"], table, start_ts, end_ts, None):
+                rows = _rows_from_shard(sh["db_path"], table, start_ts, end_ts, None,
+                                        limit=1 if latest_only else None,
+                                        desc=bool(latest_only))
+                for row in rows:
                     msg = api["row_to_message"](
                         row, chat_id, decrypted_dir, parse_xml=parse_xml,
                         sender_map=sender_map, own_wxid=wxid, name2id=mapping)
