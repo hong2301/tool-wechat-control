@@ -172,17 +172,28 @@ def get_db_keys_by_salt() -> dict:
 
 
 def save_db_keys(db_keys: dict, salt_keys: dict = None, db_dir: str = None) -> dict:
-    """合并写入（只增不改），返回新的 store。"""
+    """合并写入（只增不改）；**内容没变化就不写盘**。
+
+    原来无条件 save，导致 keys.json 的 mtime 每轮都变、内容不变 ——
+    排查时容易误以为「提取跑过了」。
+    """
     store = load_key_store()
+    changed = False
     for k, v in (db_keys or {}).items():
         if isinstance(v, str) and len(v) == 64:
-            store["db_keys"][str(k)] = v
+            if store["db_keys"].get(str(k)) != v:
+                store["db_keys"][str(k)] = v
+                changed = True
     for k, v in (salt_keys or {}).items():
         if k and isinstance(v, str) and len(v) == 64:
-            store["db_keys_by_salt"][str(k)] = v
+            if store["db_keys_by_salt"].get(str(k)) != v:
+                store["db_keys_by_salt"][str(k)] = v
+                changed = True
     if db_dir and db_dir not in store["db_dirs"]:
         store["db_dirs"].append(str(db_dir))
-    save_key_store(store)
+        changed = True
+    if changed:
+        save_key_store(store)
     return store
 
 

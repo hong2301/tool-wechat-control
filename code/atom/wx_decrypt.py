@@ -106,6 +106,16 @@ def decrypt_tree(db_storage: str, out_dir: str, skip_existing: bool = True,
     if deps:
         return fail(EC.ERR_NO_DEPS, f"缺少依赖: {', '.join(deps)}")
 
+    # 缺密钥就先补一次（整棵树只补一次，不是每个库都补）。
+    # 场景：微信重建了库 → salt 变了 → keys.json 里没有 → 相关库全部解密失败。
+    # 这是 monitor/解密链路唯一的自救机会；提取失败也继续，能解几个算几个。
+    try:
+        kr = wx_key.ensure(db_storage, auto_extract=True)
+        if kr.get("data", {}).get("extracted"):
+            log.info("解密前自动补取了密钥: %s", kr.get("message"))
+    except Exception as e:
+        log.warning("解密前补密钥失败（继续尝试解密）: %s", e)
+
     files = list(_iter_db_files(db_storage))
     if not files:
         return fail(EC.ERR_NO_WECHAT_DATA, f"目录下没有 .db 文件: {db_storage}")
