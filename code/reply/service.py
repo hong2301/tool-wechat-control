@@ -161,6 +161,35 @@ def _mark_handled(chat_id: str, last_ts: int) -> None:
     _write_state(st)
 
 
+_NAME_CACHE = {}          # {chat_id: 显示名}，一个会话一辈子查一次
+
+
+def _resolve_chat_name(chat_id: str, chat_name: str) -> str:
+    """名字退化成 ``chat_id`` / ``xxx@chatroom`` / ``wxid_xxx`` 时补解析一次。
+
+    monitor 写 pending 时用的是**当时**的名字映射：新拉进的群 / 新加的好友
+    在映射里还没有，就会写成 chatroom id 或 wxid。之后映射重建了也不会回溯
+    改写已经入列的那条 —— 所以只能在消费侧（这里）补一次。
+    """
+    if chat_name and chat_name != chat_id             and not chat_name.endswith("@chatroom")             and not chat_name.startswith("wxid_"):
+        return chat_name
+    if chat_id in _NAME_CACHE:
+        return _NAME_CACHE[chat_id] or chat_name
+    try:
+        from code.atom import wx_contact
+        r = wx_source.resolve_default()
+        if r["ok"]:
+            real = wx_contact.resolve_name(r["data"]["decrypted_dir"], chat_id)
+            if real and real != chat_id:
+                _NAME_CACHE[chat_id] = real
+                log.info("补解析会话名: %s -> %s", chat_id, real)
+                return real
+    except Exception:
+        log.warning("补解析会话名失败: %s", chat_id)
+    _NAME_CACHE[chat_id] = ""      # 查不到也记住，别每轮都查
+    return chat_name
+
+
 def _recent_messages(chat_id: str, limit: int = CONTEXT_LIMIT) -> list:
     """取会话最近 N 条消息（时间升序）。
 
@@ -285,7 +314,7 @@ def reply_once(dry_run: bool = False,
 
     for item in pending:
         chat_id = item.get("chat_id") or ""
-        chat_name = item.get("chat_name") or chat_id
+        chat_name = _resolve_chat_name(chat_id, item.get("chat_name") or chat_id)
         is_group = chat_id.endswith("@chatroom")
 
         last_ts = int(item.get("last_ts") or 0)
