@@ -36,6 +36,7 @@ log = get_logger(__name__)
 DEFAULT_INTERVAL = 1        # 轮询间隔（秒）
 DEFAULT_WINDOW = 300        # 只看最近 5 分钟
 DEFAULT_TTL = 600           # 待回复/回复中超过 10 分钟淘汰
+NAME_MAP_TTL = 60           # 名字映射（新好友/新群）多久重建一次
 FULL_SCAN_EVERY = 30        # 每 30 秒强制全量一次，兜住 session 表没更新的情况
 DEFAULT_SELF_NAME = "salingo"
 
@@ -114,6 +115,29 @@ def _replace_retry(tmp: str, path: str, tries: int = 10, delay: float = 0.05) ->
         log.warning("os.replace 失败，已直接覆盖写入: %s", path)
     except OSError:
         raise last
+
+
+def _build_name_map(decrypted_dir: str) -> dict:
+    """``{wxid/chatroom_id: 显示名}``。
+
+    先用联系人表铺底（session 空的账号也能拿到昵称），再叠会话列表。
+    **必须在循环里定期重建**：运行期间新加的好友/新拉进的群不会自动出现，
+    chat_name 会退化成 ``xxx@chatroom``，白名单按名字就匹配不上。
+    """
+    out = {}
+    try:
+        for c in wx_contact.contacts(decrypted_dir):
+            if c.get("wxid"):
+                out[c["wxid"]] = c.get("display_name") or c["wxid"]
+    except Exception:
+        log.warning("读取联系人表失败，chat_name 可能退化为 wxid")
+    try:
+        for c in wx_contact.chats(decrypted_dir):
+            if c.get("username"):
+                out[c["username"]] = c.get("display_name") or c["username"]
+    except Exception:
+        log.warning("读取会话列表失败")
+    return out
 
 
 def _session_last_ts(decrypted_dir: str) -> dict:
@@ -244,19 +268,7 @@ def monitor(interval: int = DEFAULT_INTERVAL,
     decrypted = r["data"]["decrypted_dir"]
 
     # 会话列表只是一部分账号有；用联系人/群名补全，否则 chat_name 会退化成 wxid
-    chats = {}
-    try:
-        for c in wx_contact.contacts(decrypted):
-            if c.get("wxid"):
-                chats[c["wxid"]] = c.get("display_name") or c["wxid"]
-    except Exception:
-        log.warning("读取联系人表失败，chat_name 可能退化为 wxid")
-    try:
-        for c in wx_contact.chats(decrypted):
-            if c.get("username"):
-                chats[c["username"]] = c.get("display_name") or c["username"]
-    except Exception:
-        log.warning("读取会话列表失败")
+    chats = _build_name_map(decrypted)
     wxid = wx_contact.infer_own_wxid(decrypted)
 
     src_db = ""
@@ -280,6 +292,7 @@ def monitor(interval: int = DEFAULT_INTERVAL,
     first_wrote = False          # 首轮一定落盘（建文件）
     seen_session_ts = {}         # 上轮各会话的 last_timestamp
     last_full_scan = 0.0         # 上次全量扫描时间
+    last_map_refresh = 0.0       # 上次重建名字映射的时间
 
     log.info("监听启动 interval=%ss window=%ss ttl=%ss self=%r",
              interval, window, pending_ttl, self_name)
@@ -302,6 +315,15 @@ def monitor(interval: int = DEFAULT_INTERVAL,
                         state[_k] = _fresh.get(_k) or {}
                 except Exception:
                     pass
+
+                # 名字映射每 60 秒重建一次：新加的好友 / 新拉进的群只有重建后
+                # 才能拿到显示名，否则白名单按名字永远匹配不上。
+                if time.time() - last_map_refresh >= NAME_MAP_TTL:
+                    try:
+                        chats = _build_name_map(decrypted)
+                        last_map_refresh = time.time()
+                    except Exception:
+                        log.warning("重建名字映射失败，继续用旧的")
 
                 src_mtime = wx_decrypt._max_mtime(os.path.join(src_db, "message")) if src_db else 0.0
                 changed = first or src_mtime != last_src_mtime
