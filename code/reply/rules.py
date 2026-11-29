@@ -90,6 +90,20 @@ def _mentions_me(msg: dict, self_name: str) -> bool:
     return bool(name) and (name in text)
 
 
+def _mentioned_recently(messages: list, self_name: str) -> bool:
+    """最近这串「还没被我回复的」消息里，有没有人 @ 我 / 提到我。
+
+    只看最后一条会漏：群里 @ 完经常有人插话，最后一条就不是 @ 了。
+    所以从后往前扫，遇到我方消息就停（那之前的已经处理过）。
+    """
+    for m in reversed(messages or []):
+        if (m or {}).get("side") == "me":
+            break
+        if _mentions_me(m, self_name):
+            return True
+    return False
+
+
 def decide(chat_id: str, chat_name: str, is_group: bool,
            messages: list, state: dict = None, rules: dict = None) -> dict:
     """判断该不该回。
@@ -127,7 +141,7 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
         groups = rules.get("groups") or []
         if not groups or not _in_list(chat_id, name, groups):
             return _no("群聊不在白名单")
-        if rules.get("reply_when_mentioned", True) and _mentions_me(last, self_name):
+        if rules.get("reply_when_mentioned", True) and                 _mentioned_recently(messages, self_name):
             pass                      # 提到我 → 必回
         else:
             prob = float(rules.get("group_reply_probability", 0) or 0)
