@@ -240,5 +240,8 @@ def ensure_decrypted(db_storage: str, out_dir: str = None, force: bool = False,
     r["data"]["out_dir"] = out
     r["data"]["reused"] = False
     r["data"]["wxid"] = info.get("wxid")
-    config.save_db_keys({}, {}, db_dir=info["db_path"])
+    # 记下用过的数据目录（会出现在 config.json 的 db_dirs 里，下次自动定位）。
+    # 用 wx_data_dir.remember 而不是直接 save_db_keys：那里已经做了
+    # 「不在列表才写」的判断，语义也更明确。
+    wx_data_dir.remember(info["db_path"])
     return r
