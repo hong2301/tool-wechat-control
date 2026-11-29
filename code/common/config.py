@@ -244,6 +244,8 @@ REPLY_DEFAULTS = {
     "dm": [],
     "groups": [],
     "group_reply_probability": 0.33,
+    # 按群覆盖概率：{"群名或chat_id": 0.2}；没配的群用上面那个全局值
+    "group_probability": {},
     "reply_when_mentioned": True,
     "max_age_minutes": 10,
     "skip_keywords": [
@@ -281,7 +283,7 @@ def load_reply_config() -> dict:
                 cfg["group_reply_probability"] = wl["group_reply_probability"]
             if "reply_when_mentioned" in wl:
                 cfg["reply_when_mentioned"] = wl["reply_when_mentioned"]
-        for k in ("enabled", "self_name", "max_age_minutes", "skip_keywords",
+        for k in ("enabled", "self_name", "max_age_minutes", "skip_keywords", "group_probability",
                   "skip_chat_ids", "max_replies_per_hour",
                   "reply_if_last_is_me", "reply_settle_seconds", "peer"):
             if k in data:

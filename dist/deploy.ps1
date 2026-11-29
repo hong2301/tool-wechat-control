@@ -1,0 +1,133 @@
+﻿# 微信控制器部署/换包脚本
+#
+# ===== 改这里：目标路径（每台机器不同）=====
+param(
+    [string]$TargetDir = "C:\Program Files\微信控制器",
+    [string]$StageDir  = "$env:TEMP\wxctrl_stage",
+    [switch]$NoStop,        # 只拷文件，不停/不起进程
+    [switch]$KeepBackup     # 备份保留在 <TargetDir>\.bak\ 而不是 %TEMP%
+)
+# =========================================
+#
+# 用法：
+#   1) 普通权限，把 dist 里的 exe 拷到暂存区：
+#        mkdir -p "$TEMP/wxctrl_stage"
+#        cp <共享盘>/dist/wechat_*.exe "$TEMP/wxctrl_stage/"
+#   2) 提权跑本脚本：
+#        powershell -Verb RunAs -File deploy.ps1
+#
+# 为什么不直接从共享盘拷：
+#   · 提权进程看不到 Z: 这种用户映射盘
+#   · UNC 路径（\\host\share\...）在提权进程里也是**概率性可用**
+#     实测同一台机器、同一个目标：21:55 成功 / 22:00 失败
+#     → 所以固定走 %TEMP% 中转，确定性 100%
+#
+# 设计原则：
+#   1. 暂存区缺文件 → exit 1，明确说该拷什么。**不要 fallback 猜路径**
+#      （fallback 猜错了，错误信息会指向别处，比如误报 "Cannot find drive Z"）
+#   2. 拷完回读核对 MD5，打 MATCH / MISMATCH。**不看操作成功，看产物对**
+
+$ErrorActionPreference = "Stop"
+
+$Exes = @("wechat_ctrl.exe", "wechat_monitor.exe", "wechat_reply.exe")
+$Out  = "$env:TEMP\wxctrl_deploy.log"
+
+function L($m) { $m | Out-File $Out -Append -Encoding utf8 }
+"=== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') 部署 ===" | Out-File $Out -Encoding utf8
+L "  TargetDir = $TargetDir"
+L "  StageDir  = $StageDir"
+
+# ---- 0) 校验暂存区 ----
+L "--- 0) 校验暂存区 ---"
+if (-not (Test-Path $StageDir)) {
+    L "  FAIL 暂存区不存在: $StageDir"
+    L "  先以普通权限执行:"
+    L "    mkdir -p `"$StageDir`""
+    L "    cp <共享盘>/dist/wechat_*.exe `"$StageDir/`""
+    Write-Host "FAIL: 暂存区不存在 $StageDir" -ForegroundColor Red
+    exit 1
+}
+foreach ($f in $Exes) {
+    $p = Join-Path $StageDir $f
+    if (Test-Path $p) {
+        L ("  OK  {0,-22} {1,10} B  MD5={2}" -f $f, (Get-Item $p).Length,
+            (Get-FileHash $p -Algorithm MD5).Hash.ToLower())
+    } else {
+        L "  FAIL 暂存区缺 $f"
+        Write-Host "FAIL: 暂存区缺 $f" -ForegroundColor Red
+        exit 1
+    }
+}
+
+# ---- 1) 停进程（onefile 运行时文件被锁）----
+if (-not $NoStop) {
+    L "--- 1) 停进程 ---"
+    foreach ($n in @("wechat_reply", "wechat_monitor")) {
+        Get-Process -Name $n -ErrorAction SilentlyContinue | ForEach-Object {
+            L "  停 $n PID $($_.Id)"
+            Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Start-Sleep -Seconds 4
+    $still = Get-Process -Name "wechat_monitor", "wechat_reply" -ErrorAction SilentlyContinue
+    if ($still) {
+        L "  WARN 残留 $($still.Id -join ',')，再等 3 秒"
+        Start-Sleep -Seconds 3
+    } else {
+        L "  已全停"
+    }
+} else {
+    L "--- 1) 跳过停进程（-NoStop）---"
+}
+
+# ---- 2) 备份旧 exe ----
+L "--- 2) 备份旧 exe ---"
+$Bak = if ($KeepBackup) { Join-Path $TargetDir ".bak" } else { "$env:TEMP\wxctrl_exe_bak" }
+New-Item -ItemType Directory -Path $Bak -Force | Out-Null
+$Ts = Get-Date -Format 'HHmmss'
+foreach ($f in $Exes) {
+    $p = Join-Path $TargetDir $f
+    if (Test-Path $p) {
+        Copy-Item $p -Destination (Join-Path $Bak "$f.$Ts") -Force
+        L "  备份 $f -> $Bak\$f.$Ts"
+    }
+}
+
+# ---- 3) 拷（从暂存区）----
+L "--- 3) 拷 ---"
+foreach ($f in $Exes) {
+    try {
+        Copy-Item -Path (Join-Path $StageDir $f) -Destination (Join-Path $TargetDir $f) -Force -ErrorAction Stop
+        $dst = Join-Path $TargetDir $f
+        L ("  OK  {0,-22} {1,10} B  MD5={2}" -f $f, (Get-Item $dst).Length,
+            (Get-FileHash $dst -Algorithm MD5).Hash.ToLower())
+    } catch {
+        L "  FAIL $f : $($_.Exception.Message)"
+    }
+}
+
+# ---- 4) 回读核对（不看操作成功，看产物对）----
+L "--- 4) 回读核对 ---"
+$allOk = $true
+foreach ($f in $Exes) {
+    $src = Join-Path $StageDir $f
+    $dst = Join-Path $TargetDir $f
+    if ((Test-Path $dst) -and (Test-Path $src)) {
+        $ok = ((Get-FileHash $src -Algorithm MD5).Hash -eq (Get-FileHash $dst -Algorithm MD5).Hash)
+        if (-not $ok) { $allOk = $false }
+        L ("  {0,-22} {1}" -f $f, $(if ($ok) { "MATCH" } else { "MISMATCH" }))
+    } else {
+        $allOk = $false
+        L ("  {0,-22} MISSING" -f $f)
+    }
+}
+
+if ($allOk) {
+    Write-Host "OK: 三个 exe 全部 MATCH" -ForegroundColor Green
+    L "  结果: 全部 MATCH"
+    exit 0
+} else {
+    Write-Host "FAIL: 有文件不一致，看 $Out" -ForegroundColor Red
+    L "  结果: 有不一致"
+    exit 1
+}

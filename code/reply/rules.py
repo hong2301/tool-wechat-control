@@ -143,7 +143,12 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
         if rules.get("reply_when_mentioned", True) and                 _mentioned_recently(messages, self_name):
             pass                      # 提到我 → 必回
         else:
-            prob = float(rules.get("group_reply_probability", 0) or 0)
+            # 概率支持按群覆盖：group_probability = {"群名或chat_id": 0.2}
+            # 没配就退回全局 group_reply_probability
+            per_group = rules.get("group_probability") or {}
+            raw = (per_group.get(name) or per_group.get(chat_id)
+                   or rules.get("group_reply_probability", 0) or 0)
+            prob = float(raw)
             if prob <= 0 or random.random() >= prob:
                 return _no(f"群聊概率未命中（{prob:.0%}）")
     else:
