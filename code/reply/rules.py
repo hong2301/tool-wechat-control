@@ -79,9 +79,15 @@ def _in_list(chat_id: str, name: str, items: list) -> bool:
 
 
 def _mentions_me(msg: dict, self_name: str) -> bool:
-    """文本里出现自己的名字就算（@salingo 或直接 salingo 都行）。"""
-    text = str((msg or {}).get("text") or "")
-    return bool(self_name) and (self_name in text)
+    """文本里出现自己的名字就算（@salingo / 直接 salingo / @Salingo 都行）。
+
+    大小写不敏感：微信 @ 出来的显示名常是首字母大写（``@Salingo``），而配置里
+    多半写小写，精确比较会漏掉。另注意微信 @ 后跟的是 U+2005（四分之一空格），
+    不影响「包含」判断。
+    """
+    text = str((msg or {}).get("text") or "").casefold()
+    name = str(self_name or "").strip().casefold()
+    return bool(name) and (name in text)
 
 
 def decide(chat_id: str, chat_name: str, is_group: bool,
