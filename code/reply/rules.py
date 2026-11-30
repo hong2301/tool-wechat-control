@@ -102,30 +102,41 @@ def _mentions_me(msg: dict, self_name: str) -> bool:
     return name in text
 
 
-def _scan_tail(messages: list, pred) -> bool:
-    """从后往前扫「还没被我回复的」消息，命中 pred 就 True。
+def _scan_tail(messages: list, pred, since_ts: int = 0) -> bool:
+    """从后往前扫「还没处理过的」消息，命中 pred 就 True。
 
-    只看最后一条会漏：@ 完经常有人插话，最后一条就不是 @ 了。
-    遇到我方消息就停（那之前的已经处理过）。
+    两重边界：
+
+    1. **``since_ts``：只扫比上次已处理消息更新的那些**。
+       这是必须有的一层 —— 只看「我方消息」断点是不够的：我方回复落库要
+       ~12 秒，这段时间里旧的 @ 会被反复扫到，表现成「同一群几十秒内连续回」。
+    2. 遇到我方消息也停（正常情况下它比 since_ts 更早）。
+
+    只看最后一条同样不行：@ 完经常有人插话，最后一条就不是 @ 了。
     """
     for m in reversed(messages or []):
-        if (m or {}).get("side") == "me":
+        m = m or {}
+        ts = int(m.get("timestamp") or 0)
+        if since_ts and ts and ts <= since_ts:
+            break                    # 这条及更早的都处理过了
+        if m.get("side") == "me":
             break
         if pred(m):
             return True
     return False
 
 
-def _at_recently(messages: list, self_name: str) -> bool:
-    return _scan_tail(messages, lambda m: _at_me(m, self_name))
+def _at_recently(messages: list, self_name: str, since_ts: int = 0) -> bool:
+    return _scan_tail(messages, lambda m: _at_me(m, self_name), since_ts)
 
 
-def _mentioned_recently(messages: list, self_name: str) -> bool:
-    return _scan_tail(messages, lambda m: _mentions_me(m, self_name))
+def _mentioned_recently(messages: list, self_name: str, since_ts: int = 0) -> bool:
+    return _scan_tail(messages, lambda m: _mentions_me(m, self_name), since_ts)
 
 
 def decide(chat_id: str, chat_name: str, is_group: bool,
-           messages: list, state: dict = None, rules: dict = None) -> dict:
+           messages: list, state: dict = None, rules: dict = None,
+           since_ts: int = 0) -> dict:
     """判断该不该回。
 
     Args:
@@ -161,13 +172,16 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
         groups = rules.get("groups") or []
         if not groups or not _in_list(chat_id, name, groups):
             return _no("群聊不在白名单")
-        if rules.get("reply_when_mentioned", True) and                 _at_recently(messages, self_name):
-            pass                      # 真 @ 我 → 必回
-        elif _mentioned_recently(messages, self_name):
+        hit_mode = ""
+        if rules.get("reply_when_mentioned", True) and \
+                _at_recently(messages, self_name, since_ts):
+            hit_mode = "@ 我，必回"
+        elif _mentioned_recently(messages, self_name, since_ts):
             # 只提到名字（没 @）→ 走 mention_probability
             prob = float(rules.get("mention_probability", 0.3) or 0)
             if prob <= 0 or random.random() >= prob:
                 return _no(f"提到名字概率未命中（{prob:.0%}）")
+            hit_mode = f"提到名字命中（{prob:.0%}）"
         else:
             # 其他群消息 → 全局 group_reply_probability，可按群覆盖
             per_group = rules.get("group_probability") or {}
@@ -176,6 +190,7 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
             prob = float(raw)
             if prob <= 0 or random.random() >= prob:
                 return _no(f"群聊概率未命中（{prob:.0%}）")
+            hit_mode = f"群聊概率命中（{prob:.0%}）"
     else:
         dm = rules.get("dm") or []
         if not dm or not _in_list(chat_id, name, dm):
@@ -202,4 +217,13 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
     # 敏感内容
     # 没有敏感词这一层：危险动作靠白名单 + 频率上限 + 模型自己的边界兜，
     # 用关键词判会把正常对话也拦掉（群里聊「密码」不该不回）。
-    return {"reply": True, "reason": "通过全部规则", "log_only": False}
+    reason = "通过全部规则"
+    if not is_group:
+        reason = "通过（私聊白名单）"
+    else:
+        try:
+            _hm = hit_mode            # noqa: F821  （群聊分支里赋值）
+        except NameError:
+            _hm = ""
+        reason = f"通过（{_hm}）" if _hm else "通过（群聊）"
+    return {"reply": True, "reason": reason, "log_only": False}
