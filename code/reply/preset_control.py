@@ -9,15 +9,17 @@
 
 1. **群聊必须 @ 我 或 提到我名字**才算指令
    （群里有人说「大家安静一下」不该把这个群禁言）
-2. **只有主人说才生效**（``owners`` 列表）
+2. **任何人在这个会话里说都生效**（不需要是主人）
 3. **不经过 AI**：命中就直接改配置 + 回一句固定话术
 
-另外两个必要的防护：
+另外三个必要的防护：
 
 * **时效**：超过 ``max_age_minutes`` 的老消息不算。微信重启后补进来的历史
   消息会把配置改乱。
 * **长词优先**：``安静点`` 和 ``安静`` 会撞，必须按长度降序匹配，否则
   「安静点」总是被「安静」抢先命中到禁言档。
+* **长度约束**：命中控制词之后，句子里**剩余的字数**要很少。
+  纯子串匹配会把「安静的书店不错」判成禁言指令。
 
 这个模块只负责「解析」，改配置和发确认由 ``service.py`` 做（它才拿得到
 chat_id / last_ts 这些状态）。
@@ -44,6 +46,20 @@ DEFAULT_ACK = {
     "lively": "好，我来聊",
 }
 
+# 匹配前剔掉的噪声字符（标点、空白、引号、括号）。不影响「多几个字」的判断。
+_NOISE = set(
+    " \t\r\n"
+    ",，.。!！?？;；:：、~～"
+    "\"'“”‘’"
+    "()（）[]【】<>《》"
+    "-—_/\\|"
+)
+
+# 剔掉 @我、我的名字、标点之后，控制词之外还允许剩几个字。
+# 指令天然是短句：「安静点吧」多 1、「你安静点」多 1、「安静」多 0；
+# 而「安静的书店不错」多 6 个字，明显不是在发指令。
+DEFAULT_MAX_EXTRA = 4
+
 
 def _ordered_keywords(keywords: dict) -> list:
     """把 ``{档位: [词]}`` 摊平成 ``[(词, 档位)]``，长词优先。"""
@@ -58,17 +74,33 @@ def _ordered_keywords(keywords: dict) -> list:
     return pairs
 
 
-def match_preset(text: str, keywords: dict = None) -> Optional[str]:
+def _normalize(text: str, self_name: str = "") -> str:
+    """casefold + 去掉 @我/我的名字 + 去掉标点空白。"""
+    body = str(text or "").casefold()
+    name = str(self_name or "").strip().casefold()
+    if name:
+        body = body.replace("@" + name, " ").replace(name, " ")
+    return "".join(ch for ch in body if ch not in _NOISE)
+
+
+def match_preset(text: str, keywords: dict = None,
+                 self_name: str = "",
+                 max_extra: int = DEFAULT_MAX_EXTRA) -> Optional[str]:
     """从一句话里认出档位，认不出返回 None。
 
-    只做「包含」判断，不做否定/反问分析——那属于语义，交给 AI 会退化回
-    「演一场」的老问题。真要有例外，往词表里加更长的词。
+    判定 = 「包含控制词」**且**「控制词之外的字数 <= max_extra」。
+
+    不做否定/反问分析——那属于语义，交给 AI 会退化回「演一场」的老问题。
+    长度约束是为了挡住随口一说（纯子串匹配会把整个会话禁言）。
     """
-    body = str(text or "").casefold()
+    body = _normalize(text, self_name)
     if not body:
         return None
     for word, preset in _ordered_keywords(keywords or DEFAULT_KEYWORDS):
-        if word.casefold() in body:
+        w = _normalize(word)
+        if not w or w not in body:
+            continue
+        if len(body) - len(w) <= max_extra:
             return preset
     return None
 
@@ -123,12 +155,9 @@ def detect(messages: list, chat_name: str, is_group: bool,
     if is_group and not (at_me or mentioned):
         return None
 
-    # 只有主人说才生效
-    owners = [str(x).strip() for x in (cfg.get("owners") or []) if str(x).strip()]
-    if owners and _sender(last) not in owners:
-        return None
-
-    preset = match_preset(_msg_text(last), cfg.get("keywords"))
+    preset = match_preset(
+        _msg_text(last), cfg.get("keywords"), self_name=self_name,
+        max_extra=int(cfg.get("max_extra_chars", DEFAULT_MAX_EXTRA)))
     if not preset:
         return None
 

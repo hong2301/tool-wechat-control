@@ -271,8 +271,10 @@ REPLY_DEFAULTS = {
     # 群聊必须 @ 我 或 提到我名字；只有 owners 里说的才算。
     "preset_control": {
         "enabled": True,
-        "owners": ["泰运长临"],
         "max_age_minutes": 5,
+        # 剔掉 @名/名字/标点后，控制词之外还允许剩几个字。
+        # 4 能过「安静点吧」「你安静点」，挡掉「安静的书店不错」。
+        "max_extra_chars": 4,
         "keywords": {
             "mute": ["禁言", "闭嘴", "别说话", "安静"],
             "quiet": ["安静点", "安静一点", "不要那么吵", "少说点", "小声点"],
