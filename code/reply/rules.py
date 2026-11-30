@@ -202,6 +202,7 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
             prob = float(rules.get("mention_probability", 0.3) or 0)
             if prob <= 0 or random.random() >= prob:
                 return _no(f"提到名字概率未命中（{prob:.0%}）")
+            hit_mode = f"提到名字命中（{prob:.0%}）"
         else:
             # 其他群消息 → 全局 group_reply_probability，可按群覆盖
             per_group = rules.get("group_probability") or {}
@@ -210,6 +211,7 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
             prob = float(raw)
             if prob <= 0 or random.random() >= prob:
                 return _no(f"群聊概率未命中（{prob:.0%}）")
+            hit_mode = f"群聊概率命中（{prob:.0%}）"
     else:
         dm = rules.get("dm") or []
         if not dm or not _in_list(chat_id, name, dm):
