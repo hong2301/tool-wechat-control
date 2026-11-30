@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import base64
 import threading
 from typing import Optional
 
@@ -32,17 +33,41 @@ DEFAULT_HOST = "0.0.0.0"
 # 8767：避开 8765（serve 测试台）和常用端口。
 DEFAULT_PORT = 8767
 
+# 内嵌 favicon（16/32/48/64 多尺寸 ICO），单文件部署不额外带资源
+_ICO = base64.b64decode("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")
+
 _PAGE = """<!doctype html>
 <html lang="zh"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="信任名单">
+<meta name="theme-color" content="#0d0d0d">
+<meta name="format-detection" content="telephone=no">
 <title>信任名单</title>
+<link rel="icon" type="image/png" sizes="16x16" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAARklEQVR42mNgGAUY4MWLF//RMbJ8VFQUCp8JXTMuQ5E1oxtCPRcQAz60qDGQ7QWvew0oNFleQNdMlAvQNZPkAlyGjAIEAAC5o3Lpop6QeAAAAABJRU5ErkJggg==">
+<link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAfElEQVR42mNgGAWjYBSMggEGjIQUvHjx4j+xhklISGCYFxUV9X/ZsmU47WGiluXY1EdFRf1Hpkl2ADYfkaIe5nN8ITAKhn8u8LrX8H+bUsPA5AKvew3/kWm65wKYz/GFwCigOBESiiaaJ0J8auiSCPGpGU2Eo2AUjIIhAQA4M0gQRx+c1QAAAABJRU5ErkJggg==">
+<link rel="apple-touch-icon" sizes="180x180" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAYAAAA9zQYyAAACdklEQVR42u3czW3CQBRG0Q+L7ZThdSpICa4mdaQal5AKsnYxUACbgE08P+cskZCwffUkmGEupZRboBOTW4CgQdAgaBA0ggZBg6BB0CBoBA2CBkGDoEHQCBoEDYIGQYOgETQIGgQNggZBI2gQNAgaBA2CRtAgaBA0CBoEjaBB0CBoEDSCBkGDoEHQIGgEDYIGQYOgQdAIGgQNdbi6BfzFsiwPr63rWt3nvJRSbh4Xz4Rcc9iC5uWQawy76aC3bRsutHmeq4y5lqgnMbvu+JXDQ+31+vdM5yPeP1zQJpT70E3QHuJ778dR0/XMKW1hBRMaBA2Cho6D/o9FhZHvx1GLImcurkxWysRsQnuY3V7/3ulq6VvUrjs2JxG77QSN/dDgHyvgSyEIGgSNoEHQIGgQNAgaQUMc1kj7Pn+/Hl77+fiOpW+aD7nmsAXNyyHXGLbDGmOD/xEx1xK1wxpdd/zK4aF2e/17pvMR73dYo6hxWKOo3zldz5zSFlYwoUHQIGhwWGMssuTURZEzF1cc1ihmE9rD7Pf6905XS9+idt2xOYnYbSdo7IcG/1gBXwpB0CBoBA2CBkGDoEHQxNl2xEphrBRiL4egsdvO2Xaxd9nZdmKOg3HiVw6hdBi1s+0EYlKb0OOF0cJnd7YdmNAgaBA0go6FinE/u7PthOG0IxN6rEBai9nZdkIxmWP7KLHbTtDYDy1o/GMF4lcOEDQIGgSNoEHQIGgQNAgaQYOgQdAgaBA0ggZBg6BB0CBoBA2CBkGDoBE0CBoEDYIGQSNoEDQIGgQNgkbQIGgQNAgaBI2gQdAgaBA0CBpBg6BB0CBoEDSCBkGDoGGHO68Lzp26PBXNAAAAAElFTkSuQmCC">
 <style>
 :root{--bg:#0d0d0d;--card:#161616;--line:#2b2b2b;--fg:#e8e8e8;--muted:#8a8a8a;
       --ok:#4ade80;--accent:#e8e8e8;--danger:#f87171}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);
-     font:14px/1.6 -apple-system,"Segoe UI",sans-serif;padding:20px;
-     -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+     font:14px/1.6 -apple-system,"Segoe UI",sans-serif;
+     -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+     /* iOS：去掉点击灰块、禁双击缩放、禁横屏字体放大、禁橡皮筋 */
+     -webkit-tap-highlight-color:transparent;
+     touch-action:manipulation;
+     -webkit-text-size-adjust:100%;
+     overscroll-behavior-y:contain;
+     /* 安全区：刘海 / 圆角 / home indicator。先写兜底值再覆盖 */
+     padding:20px;
+     padding-top:calc(20px + env(safe-area-inset-top));
+     padding-right:calc(20px + env(safe-area-inset-right));
+     padding-bottom:calc(20px + env(safe-area-inset-bottom));
+     padding-left:calc(20px + env(safe-area-inset-left));
+     min-height:100vh;min-height:100dvh}
 input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;
        margin-bottom:10px}
@@ -118,7 +143,11 @@ th:last-child,td:last-child{width:340px}
 
 /* 手机竖屏：宽表挤不出去，每个会话改成一张卡（3 行） */
 @media (max-width: 720px) {
-  body{padding:12px}
+  body{padding:12px;
+       padding-top:calc(12px + env(safe-area-inset-top));
+       padding-right:calc(12px + env(safe-area-inset-right));
+       padding-bottom:calc(12px + env(safe-area-inset-bottom));
+       padding-left:calc(12px + env(safe-area-inset-left))}
   /* 标题 + 外链一行，标签栏换到第二行（宽度跟着文字，不撑满） */
   header{display:grid;grid-template-columns:auto 1fr;gap:10px 12px;
          align-items:center;margin-bottom:0}
@@ -582,9 +611,22 @@ def create_app():
     app = Flask("wechat-reply-panel")
     app.config["JSON_AS_ASCII"] = False
 
+    _NO_CACHE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                 "Pragma": "no-cache", "Expires": "0"}
+
     @app.get("/")
     def index():
-        return Response(_PAGE, mimetype="text/html; charset=utf-8")
+        r = Response(_PAGE, mimetype="text/html")
+        r.headers.update(_NO_CACHE)
+        return r
+
+    @app.get("/icon.ico")
+    @app.get("/favicon.ico")
+    def favicon():
+        # 两条路由都接：HTML 里写 /icon.ico，浏览器还会自己探 /favicon.ico
+        r = Response(_ICO, mimetype="image/x-icon")
+        r.headers["Cache-Control"] = "no-cache"
+        return r
 
     @app.get("/api/config")
     def get_config():
