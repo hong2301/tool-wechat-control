@@ -264,8 +264,8 @@ REPLY_DEFAULTS = {
         "微信支付", "腾讯", "通知",
     ],
     "skip_chat_ids": [],
-    # 回复控制台（随回复模块启动的网页）
-    "panel": {"enabled": True, "host": "127.0.0.1", "port": 8766},
+    # 回复控制台（随回复模块启动的网页；host=0.0.0.0 让局域网设备能开）
+    "panel": {"enabled": True, "host": "0.0.0.0", "port": 8767, "links": []},
     "max_replies_per_hour": 5,
     "reply_if_last_is_me": False,
     "reply_settle_seconds": 12,

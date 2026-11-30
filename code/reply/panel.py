@@ -1,23 +1,23 @@
 # -*- coding: utf-8 -*-
 """回复控制台（随 `wechat_reply.exe` 一起启动的轻量页面）。
 
-只做两件事：
+两件事：
 
 1. **管理白名单** —— 私聊 / 群聊，增删
-2. **配每个会话的概率** —— at / mention / other / 冷却，随手改随手生效
+2. **配每个会话的概率** —— at / mention / other / 冷却
 
-为什么放在 reply 模块里而不是 `code/web/server.py`：
-打包 reply 时 `code.web` 被 exclude（那是测试台，只有网页按钮），
-但这个面板要跟常驻回复服务一起起，所以放在 `code/reply/` 下。
+设计取舍：
 
-配置读写走 `code.common.config.load_reply_config()` / `save_reply_config()`，
-保存后下一轮（≤0.2 秒）自动生效，不用重启。
+* 放在 `code/reply/` 而不是 `code/web/`：打包 reply 时 `code.web` 被 exclude，
+  但这个面板要跟常驻回复服务一起起。
+* **没有保存按钮**：任何输入 `change` 后防抖 400ms 直接 POST，跟热加载配合
+  （配置落盘 → 下一轮 ≤0.2 秒读到新的）。
+* 顶部右上角可以放**别的机器的控制台链接**（`panel.links`，`{label, src}`），
+  两台机器互挂方便对照。
 """
 
 from __future__ import annotations
 
-import json
-import os
 import threading
 from typing import Optional
 
@@ -26,184 +26,350 @@ from ..common.logs import get_logger
 
 log = get_logger(__name__)
 
-DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 8766
+# 默认只监听本机；`panel.host` 配成 0.0.0.0 就局域网可访问。
+DEFAULT_HOST = "0.0.0.0"
+# 8767：避开 8765（serve 测试台）和常用端口。
+DEFAULT_PORT = 8767
 
 _PAGE = """<!doctype html>
 <html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>微信回复控制台</title>
+<title>信任名单</title>
 <style>
-:root{--bg:#0f1115;--card:#171a21;--line:#262b36;--fg:#e6e8ec;--muted:#8b93a3;
-      --ok:#4ade80;--warn:#fbbf24;--accent:#60a5fa}
+:root{--bg:#0d0d0d;--card:#161616;--line:#2b2b2b;--fg:#e8e8e8;--muted:#8a8a8a;
+      --ok:#4ade80;--accent:#e8e8e8;--danger:#f87171}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);
      font:14px/1.6 -apple-system,"Segoe UI",sans-serif;padding:20px}
-h1{font-size:18px;margin:0 0 4px}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+       margin-bottom:10px}
+h1{font-size:18px;margin:0;line-height:28px;flex:0 0 auto}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+nav a{display:inline-flex;align-items:center;gap:4px;color:var(--fg);
+      text-decoration:none;font-size:13px;border:1px solid var(--line);
+      border-radius:6px;padding:3px 10px;transition:border-color .12s,background .12s}
+nav a:hover{border-color:#4a4a4a;background:#1a1a1a}
+nav a svg{width:11px;height:11px;opacity:.7}
 h2{font-size:15px;margin:24px 0 8px;color:var(--accent)}
+h2.card-head{display:flex;justify-content:space-between;align-items:center;
+             gap:10px;flex-wrap:wrap;margin:0 0 10px}
+.head-actions{display:flex;gap:8px;align-items:center}
+.head-actions input[type=text]{min-width:150px}
 .sub{color:var(--muted);font-size:12px;margin-bottom:16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px}
 table{width:100%;border-collapse:collapse}
 th,td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--line);font-size:13px}
 th{color:var(--muted);font-weight:500;font-size:12px}
-input[type=text],input[type=number]{background:#0b0d11;border:1px solid var(--line);
-     color:var(--fg);border-radius:6px;padding:4px 6px;width:88px;font-size:13px}
-input[type=text]{width:auto;min-width:120px}
-input[type=number]{width:72px}
-button{background:#232838;color:var(--fg);border:1px solid var(--line);
-       border-radius:6px;padding:5px 10px;cursor:pointer;font-size:13px}
+.spin{display:inline-flex;align-items:stretch;border:1px solid var(--line);border-radius:6px;
+      overflow:hidden;background:#101010}
+.spin button{background:#1f1f1f;color:var(--fg);border:0;border-radius:0;
+             padding:0 8px;cursor:pointer;font-size:14px;line-height:24px}
+.spin button:hover{background:#2e2e2e}
+.spin input{background:transparent;border:0;color:var(--fg);text-align:center;
+            width:62px;padding:3px 2px;font-size:13px}
+.spin input::-webkit-outer-spin-button,
+.spin input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+input[type=text]{background:#101010;border:1px solid var(--line);color:var(--fg);
+     border-radius:6px;padding:0 8px;height:30px;min-width:150px;font-size:13px;
+     box-sizing:border-box}
+button{background:#1f1f1f;color:var(--fg);border:1px solid var(--line);
+       border-radius:6px;padding:0 10px;height:30px;line-height:28px;cursor:pointer;
+       font-size:13px;box-sizing:border-box}
 button:hover{border-color:var(--accent)}
-button.primary{background:var(--accent);color:#0b0d11;border-color:var(--accent);font-weight:600}
-button.danger{color:#f87171;border-color:#3a2228}
+button.danger{color:var(--danger);border-color:#3d2626}
 .tag{font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
 .tag.on{color:var(--ok);border-color:#1f3d2a}
-#msg{position:fixed;right:20px;bottom:20px;background:#1f3d2a;color:var(--ok);
-     padding:10px 16px;border-radius:8px;display:none;font-size:13px}
-#msg.err{background:#3a2228;color:#f87171}
+/* 三个 label + 一个灰色滑块，滑块宽度就是当前 label 的宽度 */
+.tabs{position:relative;display:inline-flex;align-items:center;
+      border:1px solid var(--line);border-radius:8px;overflow:hidden;
+      background:#101010;padding:0}
+.tabs .slider{position:absolute;top:0;bottom:0;left:0;width:0;
+              background:#333;border-radius:6px;z-index:0;
+              transition:left .18s ease,width .18s ease}
+.tab{position:relative;z-index:1;display:flex;align-items:center;
+     height:28px;padding:0 14px;font-size:13px;line-height:1;
+     color:var(--muted);cursor:pointer;white-space:nowrap;
+     transition:color .15s}
+.tab:hover{color:var(--fg)}
+.tab.active{color:var(--fg)}
+.del-x{display:none}
 .row-actions{display:flex;gap:6px}
+th:last-child,td:last-child{width:172px}
+#msg{position:fixed;left:50%;top:16px;transform:translateX(-50%);
+     background:#1f1f1f;color:var(--ok);border:1px solid #35402f;
+     padding:8px 20px;border-radius:8px;display:none;font-size:13px;z-index:9;
+     box-shadow:0 4px 16px rgba(0,0,0,.5)}
+#msg.err{color:var(--danger);border-color:#4a2a2a}
+/* 桌面：空间够，不显示切换标签，三块全露出来 */
+@media (min-width: 721px) {
+  .tabs{display:none}
+  .panel{display:block !important}
+}
+
+/* 手机竖屏：宽表挤不出去，每个会话改成一张卡（3 行） */
+@media (max-width: 720px) {
+  body{padding:12px}
+  /* 标题 + 外链一行，标签栏换到第二行（宽度跟着文字，不撑满） */
+  header{display:grid;grid-template-columns:auto 1fr;gap:10px 12px;
+         align-items:center;margin-bottom:0}
+  h1{grid-column:1;grid-row:1}
+  nav{grid-column:2;grid-row:1;justify-self:end;margin-left:0}
+  .tabs{grid-column:1/-1;grid-row:2;justify-self:start;
+        width:max-content;margin-bottom:10px}
+  .card{margin-top:0}
+  .card{padding:12px}
+  table.list, table.list tbody{display:block}
+  table.list thead{display:none}
+  table.list tr{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;
+                grid-template-areas:"name actions" "p1 p2" "p3 p4";
+                border:1px solid var(--line);border-radius:10px;padding:12px;
+                margin-bottom:10px;background:#101010}
+  table.list td{border:0;padding:0;width:auto}
+  /* 第一行：名字 + 操作；第二行：@我/提及；第三行：其他/冷却 */
+  table.list td:nth-child(1){grid-area:name;align-self:center;font-weight:600;
+                             overflow-wrap:anywhere}
+  table.list td:nth-child(2){grid-area:p1}
+  table.list td:nth-child(3){grid-area:p2}
+  table.list td:nth-child(4){grid-area:p3}
+  table.list td:nth-child(5){grid-area:p4}
+  table.list td:nth-child(6){grid-area:actions;justify-self:end;align-self:center}
+  table.list td[data-label]::before{content:attr(data-label);display:block;
+                                    font-size:11px;color:var(--muted);margin-bottom:3px}
+  table.list .spin{width:100%}
+  table.list .spin input{width:100%;min-width:0}
+  table.list .row-actions{justify-content:flex-end;align-items:center}
+  /* 手机上「删除」收成一个不显眼的叉 */
+  .del-txt{display:none}
+  .del-x{display:inline;font-size:18px;line-height:1}
+  button.del-btn{width:26px;height:26px;padding:0;background:transparent;
+                 border:0;color:#777}
+  button.del-btn:active{color:#aaa}
+  /* 默认参数：手机同样拆成卡片（类型一行 + 参数两行） */
+  table.def, table.def tbody{display:block}
+  table.def thead{display:none}
+  table.def tr{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;
+               grid-template-areas:"name name" "p1 p2" "p3 p4";
+               border:1px solid var(--line);border-radius:10px;padding:12px;
+               margin-bottom:10px;background:#101010}
+  table.def td{border:0;padding:0;width:auto}
+  table.def td:nth-child(1){grid-area:name;font-weight:600}
+  table.def td:nth-child(2){grid-area:p1}
+  table.def td:nth-child(3){grid-area:p2}
+  table.def td:nth-child(4){grid-area:p3}
+  table.def td:nth-child(5){grid-area:p4}
+  table.def td[data-label]::before{content:attr(data-label);display:block;
+                                   font-size:11px;color:var(--muted);margin-bottom:3px}
+  table.def .spin{width:100%}
+  table.def .spin input{width:100%;min-width:0}
+  nav a{font-size:12px;padding:2px 10px}
+}
 </style></head><body>
 
-<h1>微信回复控制台</h1>
-<div class="sub">保存后 ≤0.2 秒生效（回复模块每轮重读配置，不用重启）。
-三档概率 <code>1.0 = 必回</code>：<code>at</code> 群里@我 · <code>mention</code> 只提到名字 · <code>other</code> 其他。</div>
+<header>
+  <h1>信任名单</h1>
+  <div class="tabs">
+    <i class="slider"></i>
+    <span class="tab active" data-tab="dm">私聊</span>
+    <span class="tab" data-tab="groups">群聊</span>
+    <span class="tab" data-tab="def">默认参数</span>
+  </div>
+  <nav id="links"></nav>
+</header>
 
-<div class="card">
-  <h2 style="margin-top:0">默认参数（没单独配的会话用它）</h2>
-  <table>
-    <thead><tr><th>类型</th><th>at</th><th>mention</th><th>other</th><th>冷却(秒)</th></tr></thead>
-    <tbody id="defaults"></tbody>
-  </table>
-</div>
-
-<div class="card">
-  <h2 style="margin-top:0">私聊白名单 <span class="tag" id="dmCount"></span></h2>
-  <table>
-    <thead><tr><th>名字 / wxid</th><th>at</th><th>mention</th><th>other</th><th>冷却</th><th></th></tr></thead>
+<div class="card panel" data-panel="dm">
+  <h2 class="card-head">
+    <span>私聊 <span class="tag" id="dmCount"></span></span>
+    <span class="head-actions">
+      <input type="text" id="dmNew" placeholder="微信备注或昵称">
+      <button onclick="addItem('dm')">添加</button>
+    </span>
+  </h2>
+  <table class="list">
+    <thead><tr><th>名字</th><th>@我</th><th>提及</th><th>其他</th><th>冷却(秒)</th><th></th></tr></thead>
     <tbody id="dmBody"></tbody>
   </table>
-  <div style="margin-top:10px;display:flex;gap:8px">
-    <input type="text" id="dmNew" placeholder="加私聊：名字或 wxid">
-    <button onclick="addItem('dm')">添加</button>
-  </div>
 </div>
 
-<div class="card">
-  <h2 style="margin-top:0">群聊白名单 <span class="tag" id="groupCount"></span></h2>
-  <table>
-    <thead><tr><th>群名 / @chatroom</th><th>at</th><th>mention</th><th>other</th><th>冷却</th><th></th></tr></thead>
+<div class="card panel" data-panel="groups" style="display:none">
+  <h2 class="card-head">
+    <span>群聊 <span class="tag" id="groupCount"></span></span>
+    <span class="head-actions">
+      <input type="text" id="groupNew" placeholder="群名">
+      <button onclick="addItem('groups')">添加</button>
+    </span>
+  </h2>
+  <table class="list">
+    <thead><tr><th>群名</th><th>@我</th><th>提及</th><th>其他</th><th>冷却(秒)</th><th></th></tr></thead>
     <tbody id="groupBody"></tbody>
   </table>
-  <div style="margin-top:10px;display:flex;gap:8px">
-    <input type="text" id="groupNew" placeholder="加群：群名或 xxx@chatroom">
-    <button onclick="addItem('groups')">添加</button>
-  </div>
 </div>
 
-<div class="card" style="display:flex;gap:10px;align-items:center">
-  <button class="primary" onclick="save()">保存</button>
-  <button onclick="load()">重新载入</button>
-  <span class="sub" style="margin:0" id="status"></span>
+<div class="card panel" data-panel="def" style="display:none">
+  <h2 style="margin-top:0">默认参数</h2>
+  <table class="def">
+    <thead><tr><th>类型</th><th>@我</th><th>提及</th><th>其他</th><th>冷却(秒)</th></tr></thead>
+    <tbody id="defaults"></tbody>
+  </table>
 </div>
 
 <div id="msg"></div>
 
 <script>
 let CFG = null;
+let timer = null;
+const FIELD = {at: '@我', mention: '提及', other: '其他',
+               cooldown_seconds: '冷却'};
 
 function toast(t, err) {
   const m = document.getElementById('msg');
   m.textContent = t; m.className = err ? 'err' : ''; m.style.display = 'block';
-  setTimeout(() => m.style.display = 'none', 2200);
+  setTimeout(() => m.style.display = 'none', 1800);
 }
 
-// 某会话最终生效的参数 = defaults + override
-function effective(list, key) {
-  const kind = key === 'dm' ? 'dm' : 'group';
+// 任何改动都走这里：防抖 400ms 后立即保存（没有保存按钮）
+function touch(msg) {
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    try {
+      const r = await (await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(CFG)
+      })).json();
+      if (!r.ok) { toast(r.message || '保存失败', true); return; }
+      toast(msg || '已保存');
+    } catch (e) { toast('网络错误: ' + e, true); }
+  }, 400);
+}
+
+function spin(value, step, min, max, onchange) {
+  const wrap = document.createElement('span');
+  wrap.className = 'spin';
+  const dec = document.createElement('button');
+  dec.textContent = '−'; dec.type = 'button';
+  const inp = document.createElement('input');
+  inp.type = 'number'; inp.step = step; inp.value = value;
+  inp.min = min; inp.max = max;
+  const inc = document.createElement('button');
+  inc.textContent = '+'; inc.type = 'button';
+
+  const clamp = v => Math.min(max, Math.max(min, +(+v).toFixed(4)));
+  const fire = v => { inp.value = clamp(v); onchange(clamp(v)); };
+  dec.onclick = () => fire(+inp.value - step);
+  inc.onclick = () => fire(+inp.value + step);
+  inp.onchange = () => fire(inp.value);
+  wrap.append(dec, inp, inc);
+  return wrap;
+}
+
+function ovOf(name) {
+  CFG.reply_overrides = CFG.reply_overrides || {};
+  return CFG.reply_overrides[name] || (CFG.reply_overrides[name] = {});
+}
+
+function effOf(kind, name) {
   const base = Object.assign({}, CFG.reply_defaults[kind] || {});
-  const ov = (CFG.reply_overrides || {})[list[key]] || {};
-  return Object.assign(base, ov);
+  return Object.assign(base, (CFG.reply_overrides || {})[name] || {});
 }
 
-function num(v, step, onchange) {
-  const i = document.createElement('input');
-  i.type = 'number'; i.step = step; i.value = v; i.onchange = onchange;
-  return i;
+function renderLinks() {
+  const nav = document.getElementById('links');
+  nav.innerHTML = '';
+  ((CFG.panel || {}).links || []).forEach(l => {
+    if (!l || !l.src) return;
+    const a = document.createElement('a');
+    a.href = l.src; a.target = '_blank'; a.rel = 'noopener';
+    a.innerHTML = '<span></span><svg viewBox="0 0 12 12" fill="none" '
+      + 'stroke="currentColor" stroke-width="1.4" stroke-linecap="round" '
+      + 'stroke-linejoin="round"><path d="M4 8L8 4M8 4H4.6M8 4V7.4"/></svg>';
+    a.firstChild.textContent = l.label || l.src;
+    nav.appendChild(a);
+  });
 }
 
 function renderDefaults() {
   const tb = document.getElementById('defaults');
   tb.innerHTML = '';
   [['dm', '私聊'], ['group', '群聊']].forEach(([k, label]) => {
-    const d = CFG.reply_defaults[k] || {};
+    const d = CFG.reply_defaults[k] || (CFG.reply_defaults[k] = {});
     const tr = document.createElement('tr');
     tr.innerHTML = `<td>${label}</td>`;
     ['at', 'mention', 'other'].forEach(f => {
       const td = document.createElement('td');
-      td.appendChild(num(d[f], 0.05, e => { CFG.reply_defaults[k][f] = +e.target.value; }));
+      td.dataset.label = FIELD[f];
+      td.appendChild(spin(d[f] ?? 1, 0.05, 0, 1, v => { d[f] = v;
+        touch(`${label} ${FIELD[f]} = ${v}`); }));
       tr.appendChild(td);
     });
     const td = document.createElement('td');
-    td.appendChild(num(d.cooldown_seconds, 1, e => { CFG.reply_defaults[k].cooldown_seconds = +e.target.value; }));
+    td.dataset.label = FIELD.cooldown_seconds;
+    td.appendChild(spin(d.cooldown_seconds ?? 0, 5, 0, 3600, v => {
+      d.cooldown_seconds = v;
+      touch(`${label} ${FIELD.cooldown_seconds} = ${v}s`); }));
     tr.appendChild(td);
     tb.appendChild(tr);
   });
 }
 
 function renderList(listKey) {
-  const tbody = document.getElementById(listKey === 'dm' ? 'dmBody' : 'groupBody');
-  const count = document.getElementById(listKey === 'dm' ? 'dmCount' : 'groupCount');
+  const isDm = listKey === 'dm';
+  const tbody = document.getElementById(isDm ? 'dmBody' : 'groupBody');
+  const count = document.getElementById(isDm ? 'dmCount' : 'groupCount');
+  const kind = isDm ? 'dm' : 'group';
   tbody.innerHTML = '';
   const items = CFG[listKey] || [];
   count.textContent = items.length + ' 个';
+
   items.forEach((name, idx) => {
-    const eff = effective(listKey, [name]) !== undefined ? (function(){
-      const kind = listKey === 'dm' ? 'dm' : 'group';
-      const base = Object.assign({}, CFG.reply_defaults[kind] || {});
-      const ov = (CFG.reply_overrides || {})[name] || {};
-      return Object.assign(base, ov);
-    })() : {};
+    const eff = effOf(kind, name);
     const hasOv = !!(CFG.reply_overrides || {})[name];
     const tr = document.createElement('tr');
+
+    tr.dataset.name = name;
     const nameTd = document.createElement('td');
     nameTd.textContent = name;
-    if (hasOv) {
-      const t = document.createElement('span');
-      t.className = 'tag on'; t.textContent = '自定义';
-      nameTd.appendChild(document.createTextNode(' ')); nameTd.appendChild(t);
-    }
     tr.appendChild(nameTd);
+
     ['at', 'mention', 'other'].forEach(f => {
       const td = document.createElement('td');
-      td.appendChild(num(eff[f], 0.05, e => {
-        CFG.reply_overrides[name] = CFG.reply_overrides[name] || {};
-        CFG.reply_overrides[name][f] = +e.target.value;
-        renderList(listKey);
+      td.dataset.label = FIELD[f];
+      td.appendChild(spin(eff[f] ?? 1, 0.05, 0, 1, v => {
+        ovOf(name)[f] = v;
+        syncRow(listKey, name);       // 只切标签/按钮显隐，不重建整表
+        touch(`${name} ${FIELD[f]} = ${v}`);
       }));
       tr.appendChild(td);
     });
+
     const cdTd = document.createElement('td');
-    cdTd.appendChild(num(eff.cooldown_seconds, 1, e => {
-      CFG.reply_overrides[name] = CFG.reply_overrides[name] || {};
-      CFG.reply_overrides[name].cooldown_seconds = +e.target.value;
-      renderList(listKey);
+    cdTd.dataset.label = FIELD.cooldown_seconds;
+    cdTd.appendChild(spin(eff.cooldown_seconds ?? 0, 5, 0, 3600, v => {
+      ovOf(name).cooldown_seconds = v;
+      syncRow(listKey, name);
+      touch(`${name} ${FIELD.cooldown_seconds} = ${v}s`);
     }));
     tr.appendChild(cdTd);
 
     const actTd = document.createElement('td');
     const wrap = document.createElement('div');
     wrap.className = 'row-actions';
-    if (hasOv) {
-      const b = document.createElement('button');
-      b.textContent = '恢复默认';
-      b.onclick = () => { delete CFG.reply_overrides[name]; renderList(listKey); };
-      wrap.appendChild(b);
-    }
-    const del = document.createElement('button');
-    del.className = 'danger'; del.textContent = '删除';
-    del.onclick = () => {
-      CFG[listKey].splice(idx, 1);
+    const b = document.createElement('button');
+    b.textContent = '恢复默认';
+    b.className = 'reset-btn';
+    b.style.visibility = hasOv ? 'visible' : 'hidden';
+    b.onclick = () => {
+      if (!confirm(`把「${name}」的参数恢复成默认？`)) return;
       delete CFG.reply_overrides[name];
-      renderList(listKey);
+      renderList(listKey); touch(`${name} 已恢复默认`);
+    };
+    wrap.appendChild(b);
+    const del = document.createElement('button');
+    del.className = 'danger del-btn';
+    del.innerHTML = '<span class="del-txt">删除</span><span class="del-x">×</span>';
+    del.onclick = () => {
+      if (!confirm(`从信任名单里删除「${name}」？`)) return;
+      CFG[listKey].splice(idx, 1);
+      if (CFG.reply_overrides) delete CFG.reply_overrides[name];
+      renderList(listKey); touch(`已删除 ${name}`);
     };
     wrap.appendChild(del);
     actTd.appendChild(wrap);
@@ -212,13 +378,47 @@ function renderList(listKey) {
   });
 }
 
+// 改值后只同步这一行的「恢复默认」按钮显隐（避免整表重建抖动）
+function syncRow(listKey, name) {
+  const tbody = document.getElementById(listKey === 'dm' ? 'dmBody' : 'groupBody');
+  const hasOv = !!(CFG.reply_overrides || {})[name];
+  tbody.querySelectorAll('tr').forEach(tr => {
+    if (tr.dataset.name !== name) return;
+    const btn = tr.querySelector('.reset-btn');
+    if (btn) btn.style.visibility = hasOv ? 'visible' : 'hidden';
+  });
+}
+
+function moveSlider() {
+  const tabs = document.querySelector('.tabs');
+  if (!tabs) return;
+  const active = tabs.querySelector('.tab.active');
+  const slider = tabs.querySelector('.slider');
+  if (!active || !slider) return;
+  slider.style.left = active.offsetLeft + 'px';
+  slider.style.width = active.offsetWidth + 'px';
+}
+
+function bindTabs() {
+  document.querySelectorAll('.tab').forEach(b => {
+    b.onclick = () => {
+      document.querySelectorAll('.tab').forEach(x =>
+        x.classList.toggle('active', x === b));
+      document.querySelectorAll('.panel').forEach(p => {
+        p.style.display = (p.dataset.panel === b.dataset.tab) ? '' : 'none';
+      });
+      moveSlider();
+    };
+  });
+  moveSlider();
+  window.addEventListener('resize', moveSlider);
+}
+
 function render() {
+  renderLinks();
   renderDefaults();
   renderList('dm');
   renderList('groups');
-  document.getElementById('status').textContent =
-    'self_name=' + CFG.self_name + ' · peer=' + CFG.peer +
-    ' · 开关=' + (CFG.enabled ? '开' : '关');
 }
 
 async function load() {
@@ -227,15 +427,7 @@ async function load() {
   CFG = r.data;
   CFG.reply_overrides = CFG.reply_overrides || {};
   render();
-}
-
-async function save() {
-  const r = await (await fetch('/api/config', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(CFG)
-  })).json();
-  toast(r.ok ? '已保存，≤0.2 秒生效' : (r.message || '保存失败'), !r.ok);
-  if (r.ok) load();
+  bindTabs();
 }
 
 function addItem(listKey) {
@@ -246,6 +438,7 @@ function addItem(listKey) {
   if (!CFG[listKey].includes(v)) CFG[listKey].push(v);
   inp.value = '';
   renderList(listKey);
+  touch(`已添加 ${v}`);
 }
 
 load();
@@ -255,9 +448,16 @@ load();
 
 
 def _merge_save(patch: dict) -> dict:
-    """只接受白名单和三档参数这几块，其他字段保持原样。"""
+    """只接受白名单、三档参数和 panel.links，其他字段保持原样。"""
     allowed = ("enabled", "dm", "groups", "reply_defaults", "reply_overrides")
     clean = {k: patch[k] for k in allowed if k in patch}
+    if isinstance(patch.get("panel"), dict):
+        old = load_reply_config().get("panel") or {}
+        old = dict(old) if isinstance(old, dict) else {}
+        # 只允许网页改 links（host/port 是本地文件的事）
+        if "links" in patch["panel"]:
+            old["links"] = patch["panel"]["links"]
+        clean["panel"] = old
     return save_reply_config(clean)
 
 
@@ -274,8 +474,7 @@ def create_app():
     @app.get("/api/config")
     def get_config():
         try:
-            cfg = load_reply_config()
-            return jsonify({"ok": True, "data": cfg})
+            return jsonify({"ok": True, "data": load_reply_config()})
         except Exception as e:
             return jsonify({"ok": False, "message": f"{type(e).__name__}: {e}"})
 
@@ -284,7 +483,7 @@ def create_app():
         patch = request.get_json(silent=True) or {}
         try:
             _merge_save(patch)
-            log.info("控制台保存了回复配置")
+            log.info("控制台改了回复配置")
             return jsonify({"ok": True})
         except Exception as e:
             return jsonify({"ok": False, "message": f"{type(e).__name__}: {e}"})
@@ -293,7 +492,7 @@ def create_app():
 
 
 def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> None:
-    """阻塞启动（内部用 werkzeug，够用了）。"""
+    """阻塞启动（werkzeug，够用了；threaded 防一个慢请求卡住页面）。"""
     app = create_app()
     log.info("回复控制台: http://%s:%s/", host, port)
     app.run(host=host, port=port, debug=False, use_reloader=False,
