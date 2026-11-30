@@ -257,7 +257,6 @@ REPLY_DEFAULTS = {
                   "cooldown_seconds": 10},
     },
     "reply_overrides": {},
-    "reply_when_mentioned": True,
     "max_age_minutes": 10,
     "skip_keywords": [
         "公众号", "服务号", "订阅号", "系统通知", "微信团队", "文件传输助手",
@@ -293,9 +292,9 @@ def load_reply_config() -> dict:
             if wl.get("groups"):
                 cfg["groups"] = list(wl["groups"])
             if "group_reply_probability" in wl:
-                cfg["group_reply_probability"] = wl["group_reply_probability"]
-            if "reply_when_mentioned" in wl:
-                cfg["reply_when_mentioned"] = wl["reply_when_mentioned"]
+                # 旧结构：群聊概率 → 新结构的 reply_defaults.group.other
+                dg = cfg["reply_defaults"]["group"]
+                dg["other"] = wl["group_reply_probability"]
         for k in ("enabled", "self_name", "max_age_minutes", "skip_keywords",
                   "skip_chat_ids", "max_replies_per_hour",
                   "reply_if_last_is_me", "reply_settle_seconds", "peer",

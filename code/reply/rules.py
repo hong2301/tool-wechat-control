@@ -91,7 +91,7 @@ def _at_me(msg: dict, self_name: str) -> bool:
 def _mentions_me(msg: dict, self_name: str) -> bool:
     """提到了我的名字，但**不是 @**（比如「夸 salingo 可以」）。
 
-    @ 和「提到名字」是两档概率：@ 必回，只提到走 mention_probability。
+    @ 和「提到名字」是两档概率：@ 必回，只提到走 mention 档。
     """
     text = str((msg or {}).get("text") or "").casefold()
     name = str(self_name or "").strip().casefold()

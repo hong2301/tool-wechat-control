@@ -38,7 +38,7 @@ python -c "from reply.service import reply_once; print(reply_once(dry_run=True))
 | `whitelist.dm` | `["泰运长临"]` | 私聊白名单：**在待回复列表就必回** |
 | `whitelist.groups` | `["在五和🏡"]` | 群聊白名单：提到我必回，否则概率 |
 | `whitelist.group_reply_probability` | `0.33` | 群聊没提到我时按 1/3 概率回 |
-| `whitelist.reply_when_mentioned` | `true` | 群聊文本含 `self_name`（@或名字）必回 |
+| `reply_defaults.group.at` | `1.0` | 群里 @ 我时必回（`1.0` = 必回） |
 | `max_age_minutes` | `10` | 只回最近 N 分钟的消息 |
 | `skip_keywords` | 公众号/服务号/文件传输助手… | 会话名命中就跳过 |
 | `skip_chat_ids` | `[]` | 精确拉黑（优先于白名单） |
