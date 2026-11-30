@@ -93,8 +93,14 @@ button.danger{color:var(--danger);border-color:#3d2626}
 .tab:hover{color:var(--fg)}
 .tab.active{color:var(--fg)}
 .del-x{display:none}
-.row-actions{display:flex;gap:6px}
-th:last-child,td:last-child{width:172px}
+.row-actions{display:flex;gap:6px;align-items:center;justify-content:flex-end;
+             flex-wrap:wrap}
+.chips{display:flex;gap:4px;margin-right:2px}
+.chip{font-size:12px;padding:2px 7px;height:24px;line-height:20px;
+      border:1px solid var(--line);border-radius:6px;background:#1a1a1a;
+      color:var(--muted);cursor:pointer;transition:color .12s,border-color .12s}
+.chip:hover{color:var(--fg);border-color:#4a4a4a}
+th:last-child,td:last-child{width:340px}
 #msg{position:fixed;left:50%;top:16px;transform:translateX(-50%);
      background:#1f1f1f;color:var(--ok);border:1px solid #35402f;
      padding:8px 20px;border-radius:8px;display:none;font-size:13px;z-index:9;
@@ -127,7 +133,7 @@ th:last-child,td:last-child{width:172px}
   table.list td{border:0;padding:0;width:auto}
   /* 第一行：名字 + 操作；第二行：@我/提及；第三行：其他/冷却 */
   table.list td:nth-child(1){grid-area:name;align-self:center;font-weight:600;
-                             overflow-wrap:anywhere}
+                             overflow-wrap:anywhere;min-width:0}
   table.list td:nth-child(2){grid-area:p1}
   table.list td:nth-child(3){grid-area:p2}
   table.list td:nth-child(4){grid-area:p3}
@@ -137,7 +143,18 @@ th:last-child,td:last-child{width:172px}
                                     font-size:11px;color:var(--muted);margin-bottom:3px}
   table.list .spin{width:100%}
   table.list .spin input{width:100%;min-width:0}
-  table.list .row-actions{justify-content:flex-end;align-items:center}
+  table.list .row-actions{justify-content:flex-end;align-items:center;
+                          flex-wrap:nowrap;gap:8px;min-width:0}
+  /* 手机上预设是纯文字，不占视觉重量；三者统一高度，避免上下错位 */
+  .chip,table.list .reset-btn,table.list .del-btn{
+        display:inline-flex;align-items:center;justify-content:center;
+        height:22px;line-height:22px;padding:0;border:0;background:transparent;
+        font-size:11px;color:var(--muted);white-space:nowrap;flex:0 0 auto;
+        box-sizing:border-box}
+  .chip:active,table.list .reset-btn:active{color:var(--fg)}
+  .chips{gap:8px;margin-right:0;flex:0 0 auto;display:flex;align-items:center}
+  table.list .del-btn{width:22px}
+  .del-x{font-size:16px;line-height:1}
   /* 手机上「删除」收成一个不显眼的叉 */
   .del-txt{display:none}
   .del-x{display:inline;font-size:18px;line-height:1}
@@ -219,6 +236,20 @@ let CFG = null;
 let timer = null;
 const FIELD = {at: '@我', mention: '提及', other: '其他',
                cooldown_seconds: '冷却'};
+
+// 一键预设（私聊和群聊的「安静点」档不同）
+const PRESETS = {
+  dm: [
+    {label:'禁言',    v:{at:0, mention:0,   other:0,   cooldown_seconds:99999}},
+    {label:'安静点',  v:{at:1, mention:1,   other:0.1, cooldown_seconds:10}},
+    {label:'热闹起来', v:{at:1, mention:1,   other:1,   cooldown_seconds:1}}
+  ],
+  group: [
+    {label:'禁言',    v:{at:0, mention:0,   other:0,   cooldown_seconds:99999}},
+    {label:'安静点',  v:{at:1, mention:0.3, other:0.1, cooldown_seconds:10}},
+    {label:'热闹起来', v:{at:1, mention:1,   other:1,   cooldown_seconds:1}}
+  ]
+};
 
 function toast(t, err) {
   const m = document.getElementById('msg');
@@ -342,7 +373,7 @@ function renderList(listKey) {
 
     const cdTd = document.createElement('td');
     cdTd.dataset.label = FIELD.cooldown_seconds;
-    cdTd.appendChild(spin(eff.cooldown_seconds ?? 0, 5, 0, 3600, v => {
+    cdTd.appendChild(spin(eff.cooldown_seconds ?? 0, 5, 0, 99999, v => {
       ovOf(name).cooldown_seconds = v;
       syncRow(listKey, name);
       touch(`${name} ${FIELD.cooldown_seconds} = ${v}s`);
@@ -352,6 +383,22 @@ function renderList(listKey) {
     const actTd = document.createElement('td');
     const wrap = document.createElement('div');
     wrap.className = 'row-actions';
+
+    const chips = document.createElement('span');
+    chips.className = 'chips';
+    PRESETS[kind].forEach(pr => {
+      const c = document.createElement('button');
+      c.className = 'chip';
+      c.textContent = pr.label;
+      c.onclick = () => {
+        Object.assign(ovOf(name), pr.v);
+        renderList(listKey);
+        touch(`${name} → ${pr.label}`);
+      };
+      chips.appendChild(c);
+    });
+    wrap.appendChild(chips);
+
     const b = document.createElement('button');
     b.textContent = '恢复默认';
     b.className = 'reset-btn';
