@@ -274,7 +274,7 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
     # 没有敏感词这一层：危险动作靠白名单 + 频率上限 + 模型自己的边界兜，
     # 用关键词判会把正常对话也拦掉（群里聊「密码」不该不回）。
     if not is_group:
-        reason = f"通过（{hit_mode}）"
+        reason = f"通过（{hit_mode}）" if hit_mode else "通过（私聊白名单）"
         at_new_keys = []
     else:
         reason = f"通过（{hit_mode}）" if hit_mode else "通过（群聊）"
