@@ -130,7 +130,9 @@ python code/cli.py send --contact 张三 --text "资料发你了" --file "D:/pat
 流程：窗口初始化（启动/登录/单窗口/右半屏）→ 加载聊天（点搜索框）→ 发文本 / 发文件。
 原子函数：`wx_window` / `wx_chat` / `wx_reply` / `wx_file`（`code/atom/`）。
 
-文件发送失败（路径无效/文件不存在）返回 `ERR_FILE_SEND_FAILED`，会自动关掉文件选择器。
+文件发送失败分几种：路径无效/文件不存在 → `ERR_FILE_SEND_FAILED`；
+点「文件」按钮后没弹出选择器 → `ERR_NO_FILE_DIALOG`（点位不对，或微信弹了 Qt 自绘形态）；
+已有别的可见窗口（比如残留的「选择文件」）→ `ERR_WX_MULTIPLE_WINDOWS`（先关掉它）。
 
 ### `monitor()` — 常驻监听，维护待回复会话列表
 

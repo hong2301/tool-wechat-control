@@ -127,6 +127,12 @@ wx_file.send_file(path)   点文件按钮(点位 send_file_button) → 文件选
 - **文件选择器是 Vista 风格对话框**（`#32770` + `DirectUIHWND`）：文件名输入框是**子 `Edit`**，
   键盘消息必须发给它，发给对话框本身无效；确认要点「打开」按钮（`BM_CLICK`），
   单发回车不会触发默认按钮。
+- **同一个「发文件」按钮，微信可能弹两种对话框**：标准 `#32770`（有 Edit，能填路径）
+  或 Qt 自绘窗口 `Qt51514QWindowToolSaveBits`（**没有任何子控件**，填不进去）。
+  `send_file` 只处理前者；后者会报 `ERR_NO_FILE_DIALOG`。
+  **实测同一台机器两次能碰到不同形态** —— 不是代码 bug，是微信内部有两条路径。
+- **两个可见窗口就发不了文件**：残留的「选择文件」对话框会让 `init_window` 报
+  `ERR_WX_MULTIPLE_WINDOWS`。测试中断后要先把旧对话框关掉。
 - **emoji 要拆代理对**：`WM_CHAR` 一次只收一个 UTF-16 码元，`🏡`（U+1F3E1）要拆成两个。
 - **局部变量别叫 `log`**：`log = on_log or ...` 会让模块级 logger 变成局部变量，
   前面一用就 `UnboundLocalError`。用 `emit`。
