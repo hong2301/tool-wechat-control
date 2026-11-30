@@ -5,14 +5,17 @@
     "覆盖只写要改的那几个 key，其余继承 defaults（深合并）。",
     "三档概率：at = 群里@我，mention = 只提到名字，other = 其他。1.0 = 必回。"
   ],
-
   "enabled": true,
   "self_name": "Salingo",
   "peer": "@salingo",
-
-  "dm": ["泰运长临", "卷心菜"],
-  "groups": ["在五和🏡", "46066354380@chatroom"],
-
+  "dm": [
+    "泰运长临",
+    "卷心菜"
+  ],
+  "groups": [
+    "在五和🏡",
+    "46066354380@chatroom"
+  ],
   "reply_defaults": {
     "dm": {
       "at": 1.0,
@@ -27,19 +30,26 @@
       "cooldown_seconds": 10
     }
   },
-
   "reply_overrides": {
-    "在五和🏡": {"other": 0.05},
-    "46066354380@chatroom": {"other": 0.05}
+    "在五和🏡": {
+      "other": 0.05
+    },
+    "46066354380@chatroom": {
+      "other": 0.05
+    }
   },
-
   "max_age_minutes": 10,
   "skip_keywords": [
-    "公众号", "服务号", "订阅号", "系统通知", "微信团队", "文件传输助手",
-    "微信支付", "腾讯", "通知"
+    "公众号",
+    "服务号",
+    "订阅号",
+    "系统通知",
+    "微信团队",
+    "文件传输助手",
+    "微信支付",
+    "腾讯",
+    "通知"
   ],
   "skip_chat_ids": [],
-  "max_replies_per_hour": 5,
-  "reply_if_last_is_me": false,
-  "reply_settle_seconds": 12
+  "reply_if_last_is_me": false
 }

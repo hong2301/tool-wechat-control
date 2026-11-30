@@ -35,7 +35,6 @@ MAX_SEND_RETRIES = 3        # 发送失败最多重试几次
 MAX_HANDLE_SECONDS = 180    # 单轮处理的上限秒数，超了就放弃这一轮（防卡死）
 RETRY_DELAY_SEC = 30        # 失败后隔多久再试（避免每秒狂调 AI）
 CONTEXT_LIMIT = 12          # 送给 salingo 的最近消息条数
-REPLY_SETTLE_S = 12         # 回复发送后保持 replying 的秒数（等微信 checkpoint）
 
 
 # ---------------------------------------------------------------------------
@@ -69,16 +68,6 @@ def _already_handled(chat_id: str, last_ts: int) -> bool:
     st = _read_state()
     done = int((st.get("last_replied") or {}).get(chat_id, 0))
     return bool(last_ts) and last_ts <= done
-
-
-def _delayed_done(chat_id: str, delay: float, last_ts: int = 0) -> None:
-    """延迟把会话从 replying 拿出来（等我的回复进库）。"""
-    time.sleep(delay)
-    try:
-        mark_done(chat_id, last_ts=last_ts)
-        log.info("回复落库后移出 replying: %s", chat_id)
-    except Exception:
-        log.exception("mark_done 失败 %s", chat_id)
 
 
 def _cached_reply(chat_id: str, last_ts: int) -> str:
@@ -562,7 +551,6 @@ def reply_once(dry_run: bool = False,
                             "ok": False, "status": "exception",
                             "error": f"{type(e).__name__}: {e}"})
         finally:
-            settle = int(rules.get("reply_settle_seconds") or REPLY_SETTLE_S)
             if sent_ok:
                 # 只有真发出去才推进 done / 记 handled —— 否则这条消息会被
                 # _already_handled 永久跳过（发送失败也推进 = 静默丢消息）。
@@ -570,8 +558,9 @@ def reply_once(dry_run: bool = False,
                 _clear_retry(chat_id)
                 _clear_reply_cache(chat_id)
                 _set_reply_at(chat_id)
-                threading.Thread(target=_delayed_done,
-                                 args=(chat_id, settle, last_ts), daemon=True).start()
+                # 发完立刻释放 replying：重复回复靠 _mark_handled(last_ts) 兜，
+                # 不靠「保持 replying N 秒」这种时间窗。
+                mark_done(chat_id, last_ts=last_ts)
             else:
                 n = _bump_retry(chat_id)
                 if n >= MAX_SEND_RETRIES:

@@ -42,7 +42,6 @@ python -c "from reply.service import reply_once; print(reply_once(dry_run=True))
 | `max_age_minutes` | `10` | 只回最近 N 分钟的消息 |
 | `skip_keywords` | 公众号/服务号/文件传输助手… | 会话名命中就跳过 |
 | `skip_chat_ids` | `[]` | 精确拉黑（优先于白名单） |
-| `max_replies_per_hour` | `5` | 同一会话每小时上限 |
 | `reply_if_last_is_me` | `false` | 最后一句是自己时是否也回 |
 | `self_name` | `salingo` | 自己的微信名 |
 
@@ -99,6 +98,5 @@ client.available()      # node / peer-rpc.js 是否就绪
 ## TODO（等用户确认）
 
 - [ ] `max_age_minutes`：10 分钟是否合适
-- [ ] `max_replies_per_hour`：5 次/小时是否合适
 - [ ] 群聊回复概率：0.3 是否合适
 - [ ] 白名单里还要加哪些个人/群

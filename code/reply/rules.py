@@ -5,10 +5,10 @@
 
 1. 开关关闭 / 会话在拉黑列表
 2. 会话名命中 ``skip_keywords``（公众号 / 系统通知 / 文件传输助手…）
-3. 群聊：``groups.enabled=false`` 一律跳过；``require_at`` 时要求最近消息 @我
-4. 最后一句是自己发的（``reply_if_last_is_me=false`` 时跳过）
-5. 消息太旧（``max_age_minutes``）
-6. 该会话每小时回复次数超限（``max_replies_per_hour``）
+3. 白名单（私聊 ``dm`` / 群聊 ``groups``）
+4. 三档概率：私聊 提及/其他；群聊 @我/提及/其他
+5. 最后一句是自己发的（``reply_if_last_is_me=false`` 时跳过）
+6. 消息太旧（``max_age_minutes``）
 
     decide(chat_id, chat_name, is_group, messages, state, rules)
         → {"reply": bool, "reason": str, "log_only": bool}
@@ -285,14 +285,6 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
     ts = int(last.get("timestamp") or 0)
     if ts and time.time() - ts > max_age:
         return _no(f"消息已超过 {max_age // 60} 分钟")
-
-    # 频率限制
-    limit = int(rules.get("max_replies_per_hour") or 0)
-    if limit > 0:
-        recent = [t for t in (state.get("replies_last_hour") or [])
-                  if time.time() - int(t) < 3600]
-        if len(recent) >= limit:
-            return _no(f"该会话一小时已回 {len(recent)} 次（上限 {limit}）")
 
     # 没有敏感词这一层：危险动作靠白名单 + 频率上限 + 模型自己的边界兜，
     # 用关键词判会把正常对话也拦掉（群里聊「密码」不该不回）。

@@ -266,9 +266,7 @@ REPLY_DEFAULTS = {
     "skip_chat_ids": [],
     # 回复控制台（随回复模块启动的网页；host=0.0.0.0 让局域网设备能开）
     "panel": {"enabled": True, "host": "0.0.0.0", "port": 8767, "links": []},
-    "max_replies_per_hour": 5,
     "reply_if_last_is_me": False,
-    "reply_settle_seconds": 12,
 }
 
 
@@ -297,8 +295,7 @@ def load_reply_config() -> dict:
                 dg = cfg["reply_defaults"]["group"]
                 dg["other"] = wl["group_reply_probability"]
         for k in ("enabled", "self_name", "max_age_minutes", "skip_keywords",
-                  "skip_chat_ids", "max_replies_per_hour",
-                  "reply_if_last_is_me", "reply_settle_seconds", "peer",
+                  "skip_chat_ids", "reply_if_last_is_me", "peer",
                   "reply_defaults", "reply_overrides", "panel"):
             if k in data:
                 cfg[k] = data[k]

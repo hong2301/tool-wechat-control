@@ -39,7 +39,5 @@
     "通知"
   ],
   "skip_chat_ids": [],
-  "max_replies_per_hour": 5,
-  "reply_if_last_is_me": false,
-  "reply_settle_seconds": 12
+  "reply_if_last_is_me": false
 }
