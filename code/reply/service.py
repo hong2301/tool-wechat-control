@@ -421,6 +421,8 @@ def reply_once(dry_run: bool = False,
     rules = rules_mod.load_rules(rules_path)
     pending = list_pending()
     if not pending:
+        # 静默返回：0.2 秒一轮，这里打日志会刷屏。
+        # 想看为什么空，看 monitor 那行「第 N 轮：… pending=x replying=y」。
         return {"ok": True, "message": "没有待回复会话",
                 "handled": [], "skipped": []}
 
@@ -431,6 +433,7 @@ def reply_once(dry_run: bool = False,
     pending = pending[:max_chats]
 
     handled, skipped = [], []
+    _t0 = time.time()
     log.info("本轮待回复 %d 个会话", len(pending))
 
     for item in pending:
@@ -491,6 +494,8 @@ def reply_once(dry_run: bool = False,
                             "log_only": decision["log_only"]})
             continue
 
+        log.info("判定 %s：%s", chat_name, decision["reason"])
+
         # 标记回复中（避免下一轮重复处理）
         mark_replying(chat_id)
         sent_ok = False
@@ -548,8 +553,9 @@ def reply_once(dry_run: bool = False,
                             "ok": sent_ok, "code": sent["code"],
                             "reply": reply_text,
                             "message": sent["message"]})
-            log.info("已回复 %s：%s", chat_name,
-                     "成功" if sent["ok"] else sent["message"])
+            log.info("已回复 %s：%s（%d 字）", chat_name,
+                     "成功" if sent["ok"] else sent["message"],
+                     len(reply_text or ""))
         except Exception as e:
             log.exception("回复 %s 异常", chat_name)
             handled.append({"chat_id": chat_id, "chat_name": chat_name,
@@ -584,6 +590,9 @@ def reply_once(dry_run: bool = False,
                     mark_done(chat_id)
             time.sleep(0.2)
 
+    if handled or skipped:
+        log.info("本轮结束：回复 %d，跳过 %d，耗时 %.1fs",
+                 len(handled), len(skipped), time.time() - _t0)
     return {"ok": True,
             "message": f"处理 {len(handled)} 个，跳过 {len(skipped)} 个",
             "handled": handled, "skipped": skipped}
