@@ -264,6 +264,8 @@ REPLY_DEFAULTS = {
         "微信支付", "腾讯", "通知",
     ],
     "skip_chat_ids": [],
+    # 回复控制台（随回复模块启动的网页）
+    "panel": {"enabled": True, "host": "127.0.0.1", "port": 8766},
     "max_replies_per_hour": 5,
     "reply_if_last_is_me": False,
     "reply_settle_seconds": 12,
@@ -297,7 +299,7 @@ def load_reply_config() -> dict:
         for k in ("enabled", "self_name", "max_age_minutes", "skip_keywords",
                   "skip_chat_ids", "max_replies_per_hour",
                   "reply_if_last_is_me", "reply_settle_seconds", "peer",
-                  "reply_defaults", "reply_overrides"):
+                  "reply_defaults", "reply_overrides", "panel"):
             if k in data:
                 cfg[k] = data[k]
     _save_json(p, cfg)

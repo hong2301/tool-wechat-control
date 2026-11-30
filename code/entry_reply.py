@@ -17,6 +17,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from code.common.logs import get_logger  # noqa: E402
+from code.reply import panel  # noqa: E402
 from code.reply.client import check_peer  # noqa: E402
 from code.reply.service import reply_loop  # noqa: E402
 
@@ -47,6 +48,16 @@ def run() -> int:
     else:
         log.warning("AI peer 暂不可用：%s", chk.get("error"))
         log.warning("继续运行，每轮会重试；mesh 上线后自动恢复")
+    # 回复控制台（白名单 + 每个会话的概率），跟着回复模块一起起
+    try:
+        from code.common.config import load_reply_config
+        pc = (load_reply_config().get("panel") or {})
+        if pc.get("enabled", True):
+            panel.start_in_thread(pc.get("host") or panel.DEFAULT_HOST,
+                                  int(pc.get("port") or panel.DEFAULT_PORT))
+    except Exception:
+        log.exception("回复控制台启动失败（不影响回复）")
+
     log.info("自动回复启动：interval=%ss dry_run=%s timeout=%ss",
              args.interval, args.dry_run, args.timeout)
     r = reply_loop(interval=args.interval, dry_run=args.dry_run,
