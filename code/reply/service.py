@@ -282,7 +282,10 @@ def _build_prompt(chat_name: str, is_group: bool, messages: list) -> str:
             ("（群聊）" if is_group else "（私聊）"))
     # 带上时间：之前只给「谁：内容」，salingo 全靠猜，说时间不准。
     # 每条前加 [HH:MM]，头部给一次「现在」。
-    lines = [head, f"现在 {time.strftime('%H:%M')}", ""]
+    # 让模型自己判断要不要开口：群聊里「晚安」「哈哈」这类收尾话不该必回。
+    # 不用回时它只回 [SKIP]，reply 检测到就不发（见 reply_once）。
+    lines = [head, f"现在 {time.strftime('%H:%M')}",
+             "你看看要回吗？不用回就只回 [SKIP]", ""]
     for m in messages[-CONTEXT_LIMIT:]:
         who = "我" if m.get("side") == "me" else (m.get("sender") or chat_name)
         text = (m.get("text") or "").replace("\n", " ")
@@ -434,9 +437,10 @@ def reply_once(dry_run: bool = False,
             # 上次发送失败，还没到重试时间 —— 静默等（不打日志，避免每秒刷屏）
             continue
 
-        # 群聊冷却：群里一直在说话时不至于每条都去碰概率（用户要的 10 秒）
-        _cd = int(rules.get("group_cooldown_seconds") or 0)
-        if is_group and _cd:
+        # 冷却：来自「默认 + 本会话覆盖」，0 = 不冷却（私聊默认 0）
+        _cd = int(rules_mod.reply_params(rules, chat_id, chat_name,
+                                        is_group)["cooldown_seconds"])
+        if _cd:
             _last = _last_reply_at(chat_id)
             if _last and time.time() - _last < _cd:
                 skipped.append({"chat_id": chat_id, "chat_name": chat_name,
@@ -509,6 +513,13 @@ def reply_once(dry_run: bool = False,
                     handled.append({"chat_id": chat_id, "chat_name": chat_name,
                                     "ok": False, "status": "empty_reply",
                                     "error": f"{client._peer_name(peer_addr)} 回了空内容"})
+                    continue
+                # 模型自己判断「不用回」：prompt 里约定了 [SKIP]
+                if reply_text.strip("[]（）() ").upper() == "SKIP":
+                    log.info("模型判断不用回 %s（[SKIP]）", chat_name)
+                    handled.append({"chat_id": chat_id, "chat_name": chat_name,
+                                    "ok": True, "skipped_by_model": True,
+                                    "reply": reply_text})
                     continue
                 _save_reply_cache(chat_id, last_ts, reply_text)
 

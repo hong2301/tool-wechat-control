@@ -249,11 +249,14 @@ REPLY_DEFAULTS = {
     # 白名单：私聊必回 / 群聊提到必回、否则按概率
     "dm": [],
     "groups": [],
-    "group_reply_probability": 0.1,      # 其他群消息（没 @ 也没提到名字）
-    "mention_probability": 0.3,          # 群里只提到名字（没 @）
-    "group_cooldown_seconds": 10,        # 同群回复后的冷却秒数
-    # 按群覆盖概率：{"群名或chat_id": 0.2}；没配的群用上面那个全局值
-    "group_probability": {},
+    # 两档参数：reply_defaults 按类型给默认，reply_overrides 每会话单独覆盖。
+    # 三档概率 1.0 = 必回；覆盖只写要改的 key，其余继承 defaults（深合并一层）。
+    "reply_defaults": {
+        "dm": {"at": 1.0, "mention": 1.0, "other": 1.0, "cooldown_seconds": 0},
+        "group": {"at": 1.0, "mention": 0.3, "other": 0.1,
+                  "cooldown_seconds": 10},
+    },
+    "reply_overrides": {},
     "reply_when_mentioned": True,
     "max_age_minutes": 10,
     "skip_keywords": [
@@ -291,9 +294,10 @@ def load_reply_config() -> dict:
                 cfg["group_reply_probability"] = wl["group_reply_probability"]
             if "reply_when_mentioned" in wl:
                 cfg["reply_when_mentioned"] = wl["reply_when_mentioned"]
-        for k in ("enabled", "self_name", "max_age_minutes", "skip_keywords", "group_probability",
+        for k in ("enabled", "self_name", "max_age_minutes", "skip_keywords",
                   "skip_chat_ids", "max_replies_per_hour",
-                  "reply_if_last_is_me", "reply_settle_seconds", "peer"):
+                  "reply_if_last_is_me", "reply_settle_seconds", "peer",
+                  "reply_defaults", "reply_overrides"):
             if k in data:
                 cfg[k] = data[k]
     _save_json(p, cfg)

@@ -102,6 +102,36 @@ def _mentions_me(msg: dict, self_name: str) -> bool:
     return name in text
 
 
+REPLY_KEYS = ("at", "mention", "other", "cooldown_seconds")
+
+
+def reply_params(rules: dict, chat_id: str, chat_name: str,
+                 is_group: bool) -> dict:
+    """取这个会话最终生效的回复参数（两档：默认 + 覆盖）。
+
+    优先级：``reply_overrides[chat_id]`` > ``reply_overrides[chat_name]``
+            > ``reply_defaults["group"|"dm"]``（逐 key 继承，深合并一层）
+    """
+    defaults = (rules.get("reply_defaults") or {})
+    base = dict(defaults.get("group" if is_group else "dm") or {})
+    ov = (rules.get("reply_overrides") or {})
+    patch = {}
+    for key in (chat_id, chat_name):
+        if key and isinstance(ov.get(key), dict):
+            patch.update(ov[key])
+    base.update(patch)
+
+    fallback = {"at": 1.0, "mention": 1.0, "other": 1.0,
+                "cooldown_seconds": 0}
+    out = {}
+    for k in REPLY_KEYS:
+        v = base.get(k)
+        if v is None:
+            v = fallback[k]
+        out[k] = float(v) if k != "cooldown_seconds" else int(v)
+    return out
+
+
 def _scan_tail(messages: list, pred) -> bool:
     """从后往前扫「还没被我回复的」消息，命中 pred 就 True。
 
@@ -188,27 +218,26 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
         groups = rules.get("groups") or []
         if not groups or not _in_list(chat_id, name, groups):
             return _no("群聊不在白名单")
-        # @ 必回，但要**去重**：同一条 @ 被处理过就不再算「新 @」，
-        # 否则在「我方回复落库前（~12s）」那段窗口里，每次来新闲聊都会
-        # 重新扫到这条旧 @ → 判成必回 → 连环回复（2026-11-30 实测）。
+        # 三档概率（at / mention / other）来自「默认 + 本会话覆盖」。
+        # @ 要去重：同一条 @ 被处理过就不再算「新 @」，否则在我方回复落库前
+        # （~12s）那段窗口里，每次来新闲聊都会重新扫到旧 @ → 连环必回。
+        prm = reply_params(rules, chat_id, name, is_group)
         at_all = find_at_messages(messages, self_name)
         at_new = [m for m in at_all if at_key(chat_id, m) not in (at_seen or {})]
         at_new_keys = [at_key(chat_id, m) for m in at_new]
 
-        if at_new and rules.get("reply_when_mentioned", True):
-            hit_mode = f"@ 我，必回（新 @ ×{len(at_new)}）"
+        if at_new:
+            prob = prm["at"]
+            if prob <= 0 or random.random() >= prob:
+                return _no(f"@ 我概率未命中（{prob:.0%}）")
+            hit_mode = f"@ 我命中（{prob:.0%}，新 @ ×{len(at_new)}）"
         elif _mentioned_recently(messages, self_name):
-            # 只提到名字（没 @）→ 走 mention_probability
-            prob = float(rules.get("mention_probability", 0.3) or 0)
+            prob = prm["mention"]
             if prob <= 0 or random.random() >= prob:
                 return _no(f"提到名字概率未命中（{prob:.0%}）")
             hit_mode = f"提到名字命中（{prob:.0%}）"
         else:
-            # 其他群消息 → 全局 group_reply_probability，可按群覆盖
-            per_group = rules.get("group_probability") or {}
-            raw = (per_group.get(name) or per_group.get(chat_id)
-                   or rules.get("group_reply_probability", 0) or 0)
-            prob = float(raw)
+            prob = prm["other"]
             if prob <= 0 or random.random() >= prob:
                 return _no(f"群聊概率未命中（{prob:.0%}）")
             hit_mode = f"群聊概率命中（{prob:.0%}）"

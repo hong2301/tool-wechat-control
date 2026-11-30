@@ -1,23 +1,30 @@
 {
   "enabled": true,
   "self_name": "Salingo",
-  "peer": "@dobadoo",
+  "peer": "@salingo",
   "dm": [
     "泰运长临",
-    "卷心菜",
-    "黄蕾",
-    "RiBeNa",
-    "陈陈"
+    "卷心菜"
   ],
   "groups": [
     "在五和🏡",
-    "46066354380@chatroom",
-    "思清慧慧会养猫了",
-    "48583939938@chatroom",
-    "司机 人机 Dj 公子哥",
-    "20975965284@chatroom"
+    "46066354380@chatroom"
   ],
-  "group_reply_probability": 0.33,
+  "reply_defaults": {
+    "dm": {
+      "at": 1.0,
+      "mention": 1.0,
+      "other": 1.0,
+      "cooldown_seconds": 0
+    },
+    "group": {
+      "at": 1.0,
+      "mention": 0.3,
+      "other": 0.1,
+      "cooldown_seconds": 10
+    }
+  },
+  "reply_overrides": {},
   "reply_when_mentioned": true,
   "max_age_minutes": 10,
   "skip_keywords": [
@@ -32,22 +39,6 @@
     "通知"
   ],
   "skip_chat_ids": [],
-  "sensitive": {
-    "enabled": true,
-    "keywords": [
-      "转账",
-      "红包",
-      "银行卡",
-      "密码",
-      "身份证",
-      "验证码",
-      "地址",
-      "电话",
-      "汇款",
-      "借条"
-    ],
-    "action": "log_only"
-  },
   "max_replies_per_hour": 5,
   "reply_if_last_is_me": false,
   "reply_settle_seconds": 12
