@@ -460,16 +460,24 @@ def reply_once(dry_run: bool = False,
             # 上次发送失败，还没到重试时间 —— 静默等（不打日志，避免每秒刷屏）
             continue
 
-        # 冷却：来自「默认 + 本会话覆盖」，0 = 不冷却（私聊默认 0）
-        _cd = int(rules_mod.reply_params(rules, chat_id, chat_name,
-                                        is_group)["cooldown_seconds"])
-        if _cd:
-            _last = _last_reply_at(chat_id)
-            if _last and time.time() - _last < _cd:
-                skipped.append({"chat_id": chat_id, "chat_name": chat_name,
-                                "reason": f"冷却中（{_cd}s）"})
-                log.debug("跳过 %s：冷却中（%ds 内刚回过）", chat_name, _cd)
-                continue
+        # **控制指令要排在冷却/概率之前**：它们属于「回复判定」，不该挡住
+        # 「改配置」这件事。否则刚回过一次（10 秒冷却内）发「热闹起来」会被
+        # 冷却静默吞掉，用户看到的是「指令时灵时不灵」。
+        #
+        # 代价是每条待回复会话都要取一次消息（~140ms），比原来多一次查询；
+        # 但 pending 通常只有 1 个，可以接受。
+        messages = _recent_messages(chat_id)
+        if messages:
+            _cmd = _match_preset_command(is_group, messages, rules)
+            if _cmd:
+                try:
+                    _apply_preset(chat_name, _cmd)
+                    log.info("控制指令 %s：%s「%s」→ %s（%s，下次识别生效）",
+                             chat_name, _cmd["sender"], _cmd["text"],
+                             _cmd["label"], _cmd["values"])
+                except Exception:
+                    log.exception("控制指令执行失败 %s", chat_name)
+
         if _already_handled(chat_id, last_ts):
             # 处理过也要把它取走：monitor 在时间窗口内会持续把这条消息写回
             # pending，不清理就会每轮空转（日志刷屏、pending 永不消失）。
@@ -480,7 +488,6 @@ def reply_once(dry_run: bool = False,
             log.info("跳过 %s：这条消息已经处理过", chat_name)
             continue
 
-        messages = _recent_messages(chat_id)
         if not messages:
             # 拿不到上下文（消息还没落库）——同样要取走，等下一轮新消息再进
             mark_replying(chat_id)
@@ -489,23 +496,20 @@ def reply_once(dry_run: bool = False,
                             "reason": "取不到上下文"})
             log.info("跳过 %s：取不到上下文", chat_name)
             continue
-        # 控制指令：命中就改这个会话的回复频率。
-        #
-        # **只改频率，不截断消息**——这条消息仍走正常的 decide/AI/回复链路。
-        # `rules` 是这一轮开头 load 的快照，所以本次判定仍用旧频率，
-        # 新的频率从**下一次**识别开始生效（正是用户要的语义）。
-        #
-        # 放这么早是为了让它不受「冷却」「三档概率」影响——那些是回复判定，
-        # 不是指令判定。指令若被 10% 概率吃掉，就成了「时灵时不灵」。
-        _cmd = _match_preset_command(is_group, messages, rules)
-        if _cmd:
-            try:
-                _apply_preset(chat_name, _cmd)
-                log.info("控制指令 %s：%s「%s」→ %s（%s，下次识别生效）",
-                         chat_name, _cmd["sender"], _cmd["text"],
-                         _cmd["label"], _cmd["values"])
-            except Exception:
-                log.exception("控制指令执行失败 %s", chat_name)
+
+        # 冷却：来自「默认 + 本会话覆盖」，0 = 不冷却（私聊默认 0）
+        # 放在控制指令之后 —— 指令已经执行完了，这里只决定「这条消息回不回」。
+        _cd = int(rules_mod.reply_params(rules, chat_id, chat_name,
+                                        is_group)["cooldown_seconds"])
+        if _cd:
+            _last = _last_reply_at(chat_id)
+            if _last and time.time() - _last < _cd:
+                mark_replying(chat_id)
+                mark_done(chat_id, last_ts=last_ts)
+                skipped.append({"chat_id": chat_id, "chat_name": chat_name,
+                                "reason": f"冷却中（{_cd}s）"})
+                log.info("跳过 %s：冷却中（%ds 内刚回过）", chat_name, _cd)
+                continue
 
         _at_all = rules_mod.find_at_messages(messages, rules.get("self_name") or "")
         _at_by_key = {rules_mod.at_key(chat_id, m): m for m in _at_all}
