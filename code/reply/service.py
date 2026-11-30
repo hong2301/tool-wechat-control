@@ -424,8 +424,11 @@ def reply_once(dry_run: bool = False,
         return {"ok": True, "message": "没有待回复会话",
                 "handled": [], "skipped": []}
 
-    if max_chats:
-        pending = pending[:int(max_chats)]
+    # 每轮只处理一个：回复是串行的（同一个微信窗口、同一套点位），
+    # 一次拿多个会在 settle 期间让 replying 堆叠成两个。
+    # 下一轮 list_pending 看到 replying 非空就会返回空，天然串行。
+    max_chats = max(1, int(max_chats or 1))
+    pending = pending[:max_chats]
 
     handled, skipped = [], []
     log.info("本轮待回复 %d 个会话", len(pending))

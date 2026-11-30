@@ -245,6 +245,13 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
         dm = rules.get("dm") or []
         if not dm or not _in_list(chat_id, name, dm):
             return _no("私聊不在白名单")
+        # 私聊没有「@」和「只提到名字」的区别，只走 other 这一档。
+        # 默认 1.0 = 必回，行为跟以前一致；改成 0.5 就能给话疹降频。
+        prm = reply_params(rules, chat_id, name, is_group)
+        prob = prm["other"]
+        if prob <= 0 or random.random() >= prob:
+            return _no(f"私聊概率未命中（{prob:.0%}）")
+        hit_mode = f"私聊概率命中（{prob:.0%}）"
 
     # 最后一句是不是自己
     if _is_self(last, self_name) and not rules.get("reply_if_last_is_me", False):
@@ -267,7 +274,7 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
     # 没有敏感词这一层：危险动作靠白名单 + 频率上限 + 模型自己的边界兜，
     # 用关键词判会把正常对话也拦掉（群里聊「密码」不该不回）。
     if not is_group:
-        reason = "通过（私聊白名单）"
+        reason = f"通过（{hit_mode}）"
         at_new_keys = []
     else:
         reason = f"通过（{hit_mode}）" if hit_mode else "通过（群聊）"

@@ -45,6 +45,9 @@ STATUS_NEW = "new"
 STATUS_PENDING = "pending"
 STATUS_REPLYING = "replying"
 
+# replying 超过这个秒数就当作「死会话」清掉（进程崩了、异常退出没走 mark_done）
+REPLYING_TTL_S = 600
+
 CSV_COLUMNS = ["chat", "last_time", "status"]
 
 
@@ -484,11 +487,39 @@ def monitor(interval: int = DEFAULT_INTERVAL,
 # ---------------------------------------------------------------------------
 # 给 AI 回复模块用的状态操作（目前 AI 模块还没接，先把接口留好）
 # ---------------------------------------------------------------------------
-def list_pending(state_path: str = None) -> list:
-    """取待回复会话（AI 回复模块从这里取）。"""
+def list_pending(state_path: str = None,
+                 ttl_seconds: int = REPLYING_TTL_S) -> list:
+    """取待回复会话（AI 回复模块从这里取）。
+
+    两条保护：
+
+    1. **同一时刻只回一个会话**：``replying`` 非空就不取新的。回复是串行的
+       （同一个微信窗口、同一套点位），并发会让两个会话抢窗口、互相关掉对方。
+    2. **死会话自愈**：``replying`` 超过 ``ttl_seconds``（默认 10 分钟）视为卡死
+       （进程崩过、异常退出没走 mark_done）。这里不靠定时器，就在每次取待回复
+       时顺手清掉——反正回复模块每 0.2 秒就会调一次。
+    """
     from ..common.paths import data_dir
     state_path = state_path or os.path.join(data_dir(), "reply_state.json")
     state = _load_state(state_path)
+
+    # 1) 清死人：replying 里超时的
+    now = int(time.time())
+    replying = state.get("replying") or {}
+    stale = [cid for cid, m in replying.items()
+             if now - int((m or {}).get("since") or 0) > ttl_seconds]
+    if stale:
+        for cid in stale:
+            replying.pop(cid, None)
+        state["replying"] = replying
+        _save_state(state_path, state)
+        log.warning("清掉 %d 个超时 replying（>%ds）: %s",
+                    len(stale), ttl_seconds, stale)
+
+    # 2) 还在回复中 → 本轮不取新的（串行，不抢窗口）
+    if replying:
+        return []
+
     return [dict(chat_id=cid, **meta) for cid, meta in state["pending"].items()]
 
 

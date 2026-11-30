@@ -40,10 +40,13 @@ _PAGE = """<!doctype html>
       --ok:#4ade80;--accent:#e8e8e8;--danger:#f87171}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);
-     font:14px/1.6 -apple-system,"Segoe UI",sans-serif;padding:20px}
+     font:14px/1.6 -apple-system,"Segoe UI",sans-serif;padding:20px;
+     -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;
        margin-bottom:10px}
-h1{font-size:18px;margin:0;line-height:28px;flex:0 0 auto}
+h1{font-size:18px;margin:0;line-height:28px;flex:0 0 auto;
+   user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 nav{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
 nav a{display:inline-flex;align-items:center;gap:4px;color:var(--fg);
       text-decoration:none;font-size:13px;border:1px solid var(--line);
@@ -126,19 +129,23 @@ th:last-child,td:last-child{width:340px}
   .card{padding:12px}
   table.list, table.list tbody{display:block}
   table.list thead{display:none}
+  table.list.group tr{grid-template-areas:"name actions" "p1 p2" "p3 p4"}
+  table.list.dm tr{grid-template-areas:"name actions" "p1 p2"}
   table.list tr{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;
-                grid-template-areas:"name actions" "p1 p2" "p3 p4";
                 border:1px solid var(--line);border-radius:10px;padding:12px;
                 margin-bottom:10px;background:#101010}
   table.list td{border:0;padding:0;width:auto}
   /* 第一行：名字 + 操作；第二行：@我/提及；第三行：其他/冷却 */
   table.list td:nth-child(1){grid-area:name;align-self:center;font-weight:600;
                              overflow-wrap:anywhere;min-width:0}
-  table.list td:nth-child(2){grid-area:p1}
-  table.list td:nth-child(3){grid-area:p2}
-  table.list td:nth-child(4){grid-area:p3}
-  table.list td:nth-child(5){grid-area:p4}
-  table.list td:nth-child(6){grid-area:actions;justify-self:end;align-self:center}
+  table.group td:nth-child(2){grid-area:p1}
+  table.group td:nth-child(3){grid-area:p2}
+  table.group td:nth-child(4){grid-area:p3}
+  table.group td:nth-child(5){grid-area:p4}
+  table.group td:nth-child(6){grid-area:actions;justify-self:end;align-self:center}
+  table.dm td:nth-child(2){grid-area:p1}
+  table.dm td:nth-child(3){grid-area:p2}
+  table.dm td:nth-child(4){grid-area:actions;justify-self:end;align-self:center}
   table.list td[data-label]::before{content:attr(data-label);display:block;
                                     font-size:11px;color:var(--muted);margin-bottom:3px}
   table.list .spin{width:100%}
@@ -164,16 +171,19 @@ th:last-child,td:last-child{width:340px}
   /* 默认参数：手机同样拆成卡片（类型一行 + 参数两行） */
   table.def, table.def tbody{display:block}
   table.def thead{display:none}
+  table.def.def-dm tr{grid-template-areas:"name name" "p1 p2"}
+  table.def.def-group tr{grid-template-areas:"name name" "p1 p2" "p3 p4"}
   table.def tr{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;
-               grid-template-areas:"name name" "p1 p2" "p3 p4";
                border:1px solid var(--line);border-radius:10px;padding:12px;
                margin-bottom:10px;background:#101010}
   table.def td{border:0;padding:0;width:auto}
   table.def td:nth-child(1){grid-area:name;font-weight:600}
-  table.def td:nth-child(2){grid-area:p1}
-  table.def td:nth-child(3){grid-area:p2}
-  table.def td:nth-child(4){grid-area:p3}
-  table.def td:nth-child(5){grid-area:p4}
+  table.def.def-group td:nth-child(2){grid-area:p1}
+  table.def.def-group td:nth-child(3){grid-area:p2}
+  table.def.def-group td:nth-child(4){grid-area:p3}
+  table.def.def-group td:nth-child(5){grid-area:p4}
+  table.def.def-dm td:nth-child(2){grid-area:p1}
+  table.def.def-dm td:nth-child(3){grid-area:p2}
   table.def td[data-label]::before{content:attr(data-label);display:block;
                                    font-size:11px;color:var(--muted);margin-bottom:3px}
   table.def .spin{width:100%}
@@ -201,8 +211,8 @@ th:last-child,td:last-child{width:340px}
       <button onclick="addItem('dm')">添加</button>
     </span>
   </h2>
-  <table class="list">
-    <thead><tr><th>名字</th><th>@我</th><th>提及</th><th>其他</th><th>冷却(秒)</th><th></th></tr></thead>
+  <table class="list dm">
+    <thead><tr><th>名字</th><th>概率</th><th>冷却(秒)</th><th></th></tr></thead>
     <tbody id="dmBody"></tbody>
   </table>
 </div>
@@ -215,7 +225,7 @@ th:last-child,td:last-child{width:340px}
       <button onclick="addItem('groups')">添加</button>
     </span>
   </h2>
-  <table class="list">
+  <table class="list group">
     <thead><tr><th>群名</th><th>@我</th><th>提及</th><th>其他</th><th>冷却(秒)</th><th></th></tr></thead>
     <tbody id="groupBody"></tbody>
   </table>
@@ -223,9 +233,13 @@ th:last-child,td:last-child{width:340px}
 
 <div class="card panel" data-panel="def" style="display:none">
   <h2 style="margin-top:0">默认参数</h2>
-  <table class="def">
+  <table class="def def-dm">
+    <thead><tr><th>类型</th><th>概率</th><th>冷却(秒)</th></tr></thead>
+    <tbody id="defDm"></tbody>
+  </table>
+  <table class="def def-group" style="margin-top:12px">
     <thead><tr><th>类型</th><th>@我</th><th>提及</th><th>其他</th><th>冷却(秒)</th></tr></thead>
-    <tbody id="defaults"></tbody>
+    <tbody id="defGroup"></tbody>
   </table>
 </div>
 
@@ -302,13 +316,17 @@ function effOf(kind, name) {
   return Object.assign(base, (CFG.reply_overrides || {})[name] || {});
 }
 
+// 长按标题切「局域网 / Tailscale」两套外链地址（隐藏功能，不改布局）
+let tailMode = false;
+
 function renderLinks() {
   const nav = document.getElementById('links');
   nav.innerHTML = '';
   ((CFG.panel || {}).links || []).forEach(l => {
     if (!l || !l.src) return;
     const a = document.createElement('a');
-    a.href = l.src; a.target = '_blank'; a.rel = 'noopener';
+    a.href = (tailMode && l.tail) ? l.tail : l.src;
+    a.target = '_blank'; a.rel = 'noopener';
     a.innerHTML = '<span></span><svg viewBox="0 0 12 12" fill="none" '
       + 'stroke="currentColor" stroke-width="1.4" stroke-linecap="round" '
       + 'stroke-linejoin="round"><path d="M4 8L8 4M8 4H4.6M8 4V7.4"/></svg>';
@@ -318,27 +336,29 @@ function renderLinks() {
 }
 
 function renderDefaults() {
-  const tb = document.getElementById('defaults');
-  tb.innerHTML = '';
-  [['dm', '私聊'], ['group', '群聊']].forEach(([k, label]) => {
-    const d = CFG.reply_defaults[k] || (CFG.reply_defaults[k] = {});
+  const build = (tb, kind, label, fields) => {
+    tb.innerHTML = '';
+    const d = CFG.reply_defaults[kind] || (CFG.reply_defaults[kind] = {});
     const tr = document.createElement('tr');
     tr.innerHTML = `<td>${label}</td>`;
-    ['at', 'mention', 'other'].forEach(f => {
+    fields.forEach(f => {
       const td = document.createElement('td');
-      td.dataset.label = FIELD[f];
+      td.dataset.label = (kind === 'dm') ? '概率' : FIELD[f];
       td.appendChild(spin(d[f] ?? 1, 0.05, 0, 1, v => { d[f] = v;
         touch(`${label} ${FIELD[f]} = ${v}`); }));
       tr.appendChild(td);
     });
     const td = document.createElement('td');
     td.dataset.label = FIELD.cooldown_seconds;
-    td.appendChild(spin(d.cooldown_seconds ?? 0, 5, 0, 3600, v => {
+    td.appendChild(spin(d.cooldown_seconds ?? 0, 5, 0, 99999, v => {
       d.cooldown_seconds = v;
       touch(`${label} ${FIELD.cooldown_seconds} = ${v}s`); }));
     tr.appendChild(td);
     tb.appendChild(tr);
-  });
+  };
+  build(document.getElementById('defDm'), 'dm', '私聊', ['other']);
+  build(document.getElementById('defGroup'), 'group', '群聊',
+        ['at', 'mention', 'other']);
 }
 
 function renderList(listKey) {
@@ -360,13 +380,14 @@ function renderList(listKey) {
     nameTd.textContent = name;
     tr.appendChild(nameTd);
 
-    ['at', 'mention', 'other'].forEach(f => {
+    // 私聊没有 @/提及 的语义，只留「概率」这一档
+    (isDm ? ['other'] : ['at', 'mention', 'other']).forEach(f => {
       const td = document.createElement('td');
-      td.dataset.label = FIELD[f];
+      td.dataset.label = isDm ? '概率' : FIELD[f];
       td.appendChild(spin(eff[f] ?? 1, 0.05, 0, 1, v => {
         ovOf(name)[f] = v;
         syncRow(listKey, name);       // 只切标签/按钮显隐，不重建整表
-        touch(`${name} ${FIELD[f]} = ${v}`);
+        touch(`${name} ${isDm ? '概率' : FIELD[f]} = ${v}`);
       }));
       tr.appendChild(td);
     });
@@ -391,7 +412,10 @@ function renderList(listKey) {
       c.className = 'chip';
       c.textContent = pr.label;
       c.onclick = () => {
-        Object.assign(ovOf(name), pr.v);
+        // 私聊只认 other 一档，别把 at/mention 写进配置当垃圾键
+        Object.assign(ovOf(name), isDm
+          ? {other: pr.v.other, cooldown_seconds: pr.v.cooldown_seconds}
+          : pr.v);
         renderList(listKey);
         touch(`${name} → ${pr.label}`);
       };
@@ -446,6 +470,57 @@ function moveSlider() {
   slider.style.width = active.offsetWidth + 'px';
 }
 
+function bindTitleLongPress() {
+  const h1 = document.querySelector('h1');
+  if (!h1) return;
+  let timer = null, fired = false, startPt = null;
+
+  const fire = () => {
+    fired = true;
+    tailMode = !tailMode;
+    try { localStorage.setItem('tailMode', tailMode ? '1' : '0'); } catch (e) {}
+    renderLinks();
+    toast(tailMode ? '外链已切到 Tailscale' : '外链已切回局域网');
+  };
+  const cancel = () => clearTimeout(timer);
+
+  // 触摸和鼠标是两套事件：pointerdown 在手机上会被系统的
+  // 「滚动/长按选词」打断成 pointercancel，所以这里分开绑。
+  const start = (e) => {
+    fired = false;
+    const t = (e && e.touches && e.touches[0]) || e || {};
+    startPt = {x: t.clientX || 0, y: t.clientY || 0};
+    // preventDefault 挡住长按选词和系统菜单（只作用在这个小标题上）
+    if (e && e.cancelable) e.preventDefault();
+    const sel = window.getSelection && window.getSelection();
+    if (sel && sel.rangeCount) sel.removeAllRanges();
+    clearTimeout(timer);
+    timer = setTimeout(fire, 600);
+  };
+
+  // 手指/鼠标动了才取消（给 12px 容差，避免手抖误判）
+  const maybeCancel = (e) => {
+    if (!startPt) { cancel(); return; }
+    const t = (e && e.touches && e.touches[0]) || e || {};
+    const dx = Math.abs((t.clientX || 0) - startPt.x);
+    const dy = Math.abs((t.clientY || 0) - startPt.y);
+    if (dx > 12 || dy > 12) cancel();
+  };
+
+  h1.addEventListener('touchstart', start, {passive: false});
+  h1.addEventListener('touchmove', maybeCancel, {passive: true});
+  h1.addEventListener('touchend', cancel);
+  h1.addEventListener('touchcancel', cancel);
+
+  h1.addEventListener('mousedown', start);
+  h1.addEventListener('mousemove', maybeCancel);
+  h1.addEventListener('mouseup', cancel);
+  h1.addEventListener('mouseleave', cancel);
+
+  h1.addEventListener('contextmenu', e => e.preventDefault());
+  h1.addEventListener('click', e => { if (fired) e.preventDefault(); });
+}
+
 function bindTabs() {
   document.querySelectorAll('.tab').forEach(b => {
     b.onclick = () => {
@@ -473,8 +548,10 @@ async function load() {
   if (!r.ok) { toast(r.message || '载入失败', true); return; }
   CFG = r.data;
   CFG.reply_overrides = CFG.reply_overrides || {};
+  try { tailMode = localStorage.getItem('tailMode') === '1'; } catch (e) {}
   render();
   bindTabs();
+  bindTitleLongPress();
 }
 
 function addItem(listKey) {
