@@ -28,11 +28,14 @@ from ..common.logs import get_logger
 
 log = get_logger(__name__)
 
+_warned_missing = False
+
 _SYSTEM = (
     "用户在跟一个微信聊天机器人说话。判断这句话是不是在命令机器人"
     "调整它自己说话的频率（别说话 / 少说点 / 热闹点）。\n\n"
     "必须同时满足才算 yes：\n"
-    "  1. 是命令、祈使，指向这个机器人（「你安静点」「闭嘴」「热闹起来」）\n"
+    "  1. 是在要求这个机器人改变说话的多少——命令、请求、委婉的祈使都算\n"
+    "     （「你安静点」「闭嘴」「热闹起来」「你能安静点吗」「要不你少说点」→ yes）\n"
     "  2. 不是描述环境、不是陈述自己的喜好、不是在说别的人或事\n"
     "     （「安静点的地方不错」「我喜欢安静点」「他太吵了」→ no）\n\n"
     "只输出 yes 或 no，不要解释。"
@@ -64,6 +67,11 @@ def classify(text: str, cfg: dict) -> Optional[bool]:
     base = str(cfg.get("api_base") or "").strip().rstrip("/")
     model = str(cfg.get("model") or "").strip()
     if not (key and base and model):
+        global _warned_missing
+        if not _warned_missing:
+            _warned_missing = True
+            log.warning("preset_control.llm 已开启但缺 api_key/model，"
+                        "退化为纯关键词判断（不再重复提示）")
         return None
 
     body = {
