@@ -33,12 +33,20 @@ def run() -> int:
     ap.add_argument("--rules", help="规则文件（默认个人目录 reply.json）")
     args = ap.parse_args()
 
-    # 启动自检：AI peer 必须在 mesh 上，否则立刻报错（别等发消息才失败）
+    # 启动自检：peer 不在 mesh 上**只告警，不退出**。
+    #
+    # 开机时 remote-pi broker 常常比我们起得晚，那一刻 list_peers() 是空的。
+    # 原来这里 return 2 → reply 开机直接死，表现成「监听在跑、回复没人」，
+    # 本机 2026-11-30 就这样瘫了 25 分钟（日志里有「可用地址：(空)」）。
+    #
+    # reply_once 每轮都会重新 resolve_addr（peer 列表有 10 秒 TTL 缓存），
+    # broker 一上线就自动恢复，所以这里继续跑是对的。
     chk = check_peer()
-    if not chk.get("ok"):
-        log.error("AI peer 不可用：%s", chk.get("error"))
-        return 2
-    log.info("AI peer: %s（配置目标 %s）", chk["addr"], chk["target"])
+    if chk.get("ok"):
+        log.info("AI peer: %s（配置目标 %s）", chk["addr"], chk["target"])
+    else:
+        log.warning("AI peer 暂不可用：%s", chk.get("error"))
+        log.warning("继续运行，每轮会重试；mesh 上线后自动恢复")
     log.info("自动回复启动：interval=%ss dry_run=%s timeout=%ss",
              args.interval, args.dry_run, args.timeout)
     r = reply_loop(interval=args.interval, dry_run=args.dry_run,
