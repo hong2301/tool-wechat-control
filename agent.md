@@ -212,7 +212,24 @@ wx_process.window_info(hwnd)  # 主窗口标题 / 矩形（定位、点击要用
 - 单文件版每次启动都要解包约 2s（onefile 机制），所以日常用目录版
 - 重新打包：`python build_exe.py`（单文件）或 `python build_exe.py onedir`（目录版）
 
-## 常驻服务（三个 exe，都在 dist/）
+## 产物 vs 运行：dist/ 只是构建产物
+
+```
+项目里的 dist/                 ← 构建产物（本尊），不直接运行
+  ↓ deploy.ps1 / 手动拷
+D:\Program Files\微信控制器\   ← 本机运行目录（exe + vbs + deploy.ps1）
+C:\Program Files\微信控制器\   ← comet 的运行目录
+  ↓ Run 键
+wscript silent-start.vbs       ← 开机自启指向**运行目录**，不是 dist
+```
+
+**约定**：
+- `dist/` 永远是"最新构建产物"，不直接跑（跑它会让数据/log 落在项目里）
+- 运行目录放 `Program Files\微信控制器`，配置仍在 `~/.wechat_controller/`
+- 换包 = 停进程 → 从 dist 拷到运行目录 → 起（`deploy.ps1` 干的就是这个）
+- Run 键只指向运行目录
+
+## 常驻服务（三个 exe）
 
 ```bash
 dist/wechat_ctrl.exe ...       # 命令级（非常驻）
