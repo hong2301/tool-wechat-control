@@ -30,6 +30,7 @@ from __future__ import annotations
 import time
 from typing import Optional
 
+from . import llm as llm_mod
 from . import presets as presets_mod
 
 # 默认词表：**按长度降序**排列，长词先匹配。
@@ -77,26 +78,31 @@ def _normalize(text: str, self_name: str = "") -> str:
     return "".join(ch for ch in body if ch not in _NOISE)
 
 
-def match_preset(text: str, keywords: dict = None,
-                 self_name: str = "",
-                 max_extra: int = DEFAULT_MAX_EXTRA) -> Optional[str]:
-    """从一句话里认出档位，认不出返回 None。
+def match_detail(text: str, keywords: dict = None, self_name: str = "",
+                 max_extra: int = DEFAULT_MAX_EXTRA):
+    """匹配并给出细节：``(档位, 命中的词, 多余字数)``，没命中返回 ``(None, None, 0)``。
 
-    判定 = 「包含控制词」**且**「控制词之外的字数 <= max_extra」。
-
-    不做否定/反问分析——那属于语义，交给 AI 会退化回「演一场」的老问题。
-    长度约束是为了挡住随口一说（纯子串匹配会把整个会话禁言）。
+    「多余字数」= 句子里除控制词之外还剩几个字，用来决定要不要再问模型：
+    0 表示整句就是这个词本身（「安静」「安静点」），语义不会歧义，不用问。
     """
     body = _normalize(text, self_name)
     if not body:
-        return None
+        return None, None, 0
     for word, preset in _ordered_keywords(keywords or DEFAULT_KEYWORDS):
         w = _normalize(word)
         if not w or w not in body:
             continue
-        if len(body) - len(w) <= max_extra:
-            return preset
-    return None
+        extra = len(body) - len(w)
+        if extra <= max_extra:
+            return preset, word, extra
+    return None, None, 0
+
+
+def match_preset(text: str, keywords: dict = None, self_name: str = "",
+                 max_extra: int = DEFAULT_MAX_EXTRA) -> Optional[str]:
+    """从一句话里认出档位，认不出返回 None（只看关键词，不调模型）。"""
+    preset, _, _ = match_detail(text, keywords, self_name, max_extra)
+    return preset
 
 
 def _msg_text(msg: dict) -> str:
@@ -149,11 +155,21 @@ def detect(messages: list, chat_name: str, is_group: bool,
     if is_group and not (at_me or mentioned):
         return None
 
-    preset = match_preset(
-        _msg_text(last), cfg.get("keywords"), self_name=self_name,
+    text = _msg_text(last)
+    preset, _word, extra = match_detail(
+        text, cfg.get("keywords"), self_name=self_name,
         max_extra=int(cfg.get("max_extra_chars", DEFAULT_MAX_EXTRA)))
     if not preset:
         return None
+
+    # 整句就是控制词本身（extra=0，如「安静」「闭嘴」）→ 语义不可能歧义，不用问模型。
+    # 只有「多余几个字」的情况（「安静点吧」「我喜欢安静点」）才让便宜模型判一下。
+    llm_cfg = cfg.get("llm") or {}
+    if extra > 0 and llm_cfg.get("enabled", False):
+        verdict = llm_mod.classify(text, llm_cfg)
+        if verdict is False:
+            # 模型说这不是在命令我 → 不调频率（档位仍由词表决定）
+            return None
 
     kind = "group" if is_group else "dm"
     return {

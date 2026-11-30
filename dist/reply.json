@@ -39,5 +39,40 @@
     "通知"
   ],
   "skip_chat_ids": [],
-  "reply_if_last_is_me": false
+  "reply_if_last_is_me": false,
+  "preset_control": {
+    "enabled": true,
+    "max_age_minutes": 5,
+    "max_extra_chars": 4,
+    "keywords": {
+      "mute": [
+        "禁言",
+        "闭嘴",
+        "别说话",
+        "安静"
+      ],
+      "quiet": [
+        "安静点",
+        "安静一点",
+        "不要那么吵",
+        "少说点",
+        "小声点"
+      ],
+      "lively": [
+        "热闹起来",
+        "热闹点",
+        "出来聊天",
+        "多说点",
+        "活跃点"
+      ]
+    },
+    "llm": {
+      "enabled": false,
+      "api_base": "https://ark.cn-beijing.volces.com/api/v3",
+      "model": "",
+      "api_key": "",
+      "timeout": 6,
+      "max_tokens": 8
+    }
+  }
 }

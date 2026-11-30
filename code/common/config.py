@@ -280,6 +280,17 @@ REPLY_DEFAULTS = {
             "quiet": ["安静点", "安静一点", "不要那么吵", "少说点", "小声点"],
             "lively": ["热闹起来", "热闹点", "出来聊天", "多说点", "活跃点"],
         },
+        # 关键词命中后再让小模型看一眼语义（关键词只懂字面：
+        # 「安静点」和「安静的书店不错」在它眼里一样）。
+        # 没配 api_key 就自动只用关键词。
+        "llm": {
+            "enabled": False,
+            "api_base": "https://ark.cn-beijing.volces.com/api/v3",
+            "model": "",
+            "api_key": "",
+            "timeout": 6,
+            "max_tokens": 8,
+        },
     },
 }
 
