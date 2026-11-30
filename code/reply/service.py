@@ -273,7 +273,8 @@ def _recent_messages(chat_id: str, limit: int = CONTEXT_LIMIT) -> list:
         return []
 
 
-def _build_prompt(chat_name: str, is_group: bool, messages: list) -> str:
+def _build_prompt(chat_name: str, is_group: bool, messages: list,
+                  has_at: bool = False) -> str:
     """只负责转发：原始对话 + 一句「微信那边来消息」，不写提示词。
 
     判断/语气交给 salingo 自己（它的 AGENTS.md 里有）。
@@ -282,10 +283,12 @@ def _build_prompt(chat_name: str, is_group: bool, messages: list) -> str:
             ("（群聊）" if is_group else "（私聊）"))
     # 带上时间：之前只给「谁：内容」，salingo 全靠猜，说时间不准。
     # 每条前加 [HH:MM]，头部给一次「现在」。
-    # 让模型自己判断要不要开口：群聊里「晚安」「哈哈」这类收尾话不该必回。
-    # 不用回时它只回 [SKIP]，reply 检测到就不发（见 reply_once）。
-    lines = [head, f"现在 {time.strftime('%H:%M')}",
-             "你看看要回吗？不用回就只回 [SKIP]", ""]
+    lines = [head, f"现在 {time.strftime('%H:%M')}"]
+    # 被 @ 时是必回，不给「不回」的选项（避免模型对 @ 也 SKIP）。
+    # 没有 @ 时才让它自己判断：群聊里「晚安」「哈哈」这类收尾话不该必回。
+    if not has_at:
+        lines.append("你看看要回吗？不用回就只回 [SKIP]")
+    lines.append("")
     for m in messages[-CONTEXT_LIMIT:]:
         who = "我" if m.get("side") == "me" else (m.get("sender") or chat_name)
         text = (m.get("text") or "").replace("\n", " ")
@@ -495,7 +498,8 @@ def reply_once(dry_run: bool = False,
                 log.info("复用上次生成的回复 %s（%d 字，不再问 AI）",
                          chat_name, len(reply_text))
             else:
-                prompt = _build_prompt(chat_name, is_group, messages)
+                prompt = _build_prompt(chat_name, is_group, messages,
+                                       has_at=bool(_at_all))
                 ctx = _context(chat_name, is_group, messages)
                 log.info("问 %s：%s", client._peer_name(peer_addr), chat_name)
                 ans = client.ask(prompt, context=ctx, addr=peer_addr,
@@ -514,8 +518,12 @@ def reply_once(dry_run: bool = False,
                                     "ok": False, "status": "empty_reply",
                                     "error": f"{client._peer_name(peer_addr)} 回了空内容"})
                     continue
-                # 模型自己判断「不用回」：prompt 里约定了 [SKIP]
-                if reply_text.strip("[]（）() ").upper() == "SKIP":
+                # 模型自己判断「不用回」：prompt 里约定了 [SKIP]。
+                # 判定用「包含」（模型常回「[SKIP] 晚安」这种带解释的）；
+                # 只对群聊生效 —— 私聊三档都是必回，不能被 SKIP 吃掉。
+                _is_skip = ("[SKIP]" in reply_text.upper()
+                            or reply_text.strip("[]（）() ").upper() == "SKIP")
+                if is_group and _is_skip:
                     log.info("模型判断不用回 %s（[SKIP]）", chat_name)
                     handled.append({"chat_id": chat_id, "chat_name": chat_name,
                                     "ok": True, "skipped_by_model": True,
