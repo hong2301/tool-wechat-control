@@ -571,8 +571,12 @@ def reply_once(dry_run: bool = False,
                                      len(ack))
                         except Exception:
                             log.exception("兜底话术发送失败 %s", chat_name)
+                    # ok=False 是对的（这一轮没产生有效回复），
+                    # 但带上 fallback 标记，消费方能区分「超时且已兜底」和
+                    # 「超时且兜底也没发出去」。
                     handled.append({"chat_id": chat_id, "chat_name": chat_name,
-                                    "ok": False, "status": ans.get("status"),
+                                    "ok": False, "fallback": fallback_done,
+                                    "status": ans.get("status"),
                                     "error": ans.get("error")})
                     continue
 
