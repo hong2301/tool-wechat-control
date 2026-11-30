@@ -298,10 +298,10 @@ def _build_prompt(chat_name: str, is_group: bool, messages: list,
     # 带上时间：之前只给「谁：内容」，salingo 全靠猜，说时间不准。
     # 每条前加 [HH:MM]，头部给一次「现在」。
     lines = [head, f"现在 {time.strftime('%H:%M')}"]
-    # 被 @ 时是必回，不给「不回」的选项（避免模型对 @ 也 SKIP）。
+    # 被 @ 时是必回，不给「不回」的选项（避免模型对 @ 也说不用回）。
     # 没有 @ 时才让它自己判断：群聊里「晚安」「哈哈」这类收尾话不该必回。
     if not has_at:
-        lines.append("你看看要回吗？不用回就只回 [SKIP]")
+        lines.append("你看看要回吗？不用回就只回 [不回复了]")
     lines.append("")
     for m in messages[-CONTEXT_LIMIT:]:
         who = "我" if m.get("side") == "me" else (m.get("sender") or chat_name)
@@ -418,7 +418,7 @@ def reply_loop(interval: float = 0.2,
 def reply_once(dry_run: bool = False,
                rules_path: str = None,
                peer_addr: str = None,
-               timeout_ms: int = client.DEFAULT_TIMEOUT_MS,
+               timeout_ms: int = None,
                max_chats: int = None) -> dict:
     """跑一轮回复。
 
@@ -426,13 +426,15 @@ def reply_once(dry_run: bool = False,
         dry_run: True 时只生成回复、不发送（打印出来）
         rules_path: 规则文件
         peer_addr: salingo 地址（默认 client.SALINGO_ADDR）
-        timeout_ms: 等 salingo 的超时
+        timeout_ms: 等 salingo 的超时；None = 读配置 reply_timeout_seconds（默认 90 秒）
         max_chats: 本轮最多处理几个会话（防一次处理太多）
 
     Returns:
         ``{"ok": bool, "handled": [...], "skipped": [...]}``
     """
     rules = rules_mod.load_rules(rules_path)
+    if not timeout_ms:
+        timeout_ms = int(rules.get("reply_timeout_seconds") or 90) * 1000
     pending = list_pending()
     if not pending:
         # 静默返回：0.2 秒一轮，这里打日志会刷屏。
@@ -472,9 +474,13 @@ def reply_once(dry_run: bool = False,
             if _cmd:
                 try:
                     _apply_preset(chat_name, _cmd)
-                    log.info("控制指令 %s：%s「%s」→ %s（%s，下次识别生效）",
+                    log.info("控制指令 %s：%s「%s」→ %s（%s，本轮冷却立即生效）",
                              chat_name, _cmd["sender"], _cmd["text"],
                              _cmd["label"], _cmd["values"])
+                    # 重读配置：步骤 3 的冷却是「机制」，必须用刚改过的值。
+                    # 例如从「禁言」（冷却 99999）切到「热闹起来」（冷却 1 秒）时，
+                    # 若还用轮开头的快照，这条消息就会被旧冷却挡掉。
+                    rules = rules_mod.load_rules(rules_path)
                 except Exception:
                     log.exception("控制指令执行失败 %s", chat_name)
 
@@ -535,6 +541,7 @@ def reply_once(dry_run: bool = False,
         mark_replying(chat_id)
         sent_ok = False
         skip_by_model = False
+        fallback_done = False
         try:
             # 上次生成过、只是没发出去 → 直接复用，不再问 AI
             reply_text = _cached_reply(chat_id, last_ts)
@@ -549,8 +556,21 @@ def reply_once(dry_run: bool = False,
                 ans = client.ask(prompt, context=ctx, addr=peer_addr,
                                  timeout_ms=timeout_ms)
                 if not ans["ok"]:
+                    # B1：AI 没回（超时/不可用）→ 用微信发一句兜底话术，
+                    # 让对方知道机器人还在、只是这会儿卡了。发完就退出。
                     log.warning("%s 没回 %s：%s", client._peer_name(peer_addr),
                                 chat_name, ans.get("status") or ans.get("error"))
+                    ack = str(rules.get("fallback_ack") or "").strip()
+                    if ack:
+                        try:
+                            fb = send_text_to(chat_name, ack)
+                            if fb.get("ok"):
+                                fallback_done = True   # 兜底发出去了，别再重试刷屏
+                            log.info("已发兜底话术 %s：%s（%d 字）", chat_name,
+                                     "成功" if fb.get("ok") else fb.get("message"),
+                                     len(ack))
+                        except Exception:
+                            log.exception("兜底话术发送失败 %s", chat_name)
                     handled.append({"chat_id": chat_id, "chat_name": chat_name,
                                     "ok": False, "status": ans.get("status"),
                                     "error": ans.get("error")})
@@ -562,15 +582,19 @@ def reply_once(dry_run: bool = False,
                                     "ok": False, "status": "empty_reply",
                                     "error": f"{client._peer_name(peer_addr)} 回了空内容"})
                     continue
-                # 模型自己判断「不用回」：prompt 里约定了 [SKIP]。
-                # 判定用「包含」（模型常回「[SKIP] 晚安」这种带解释的）。
-                # **私聊群聊都认**：SKIP 是模型的最终判断，不能被"私聊必回"
-                # 覆盖掉——否则 [SKIP] 这四个字会原样发到对方微信里。
-                _is_skip = ("[SKIP]" in reply_text.upper()
-                            or reply_text.strip("[]（）() ").upper() == "SKIP")
+                # 模型自己判断「不用回」：prompt 里约定了 [不回复了]。
+                # 判定用「包含」（模型常回「[不回复了] 晚安」这种带解释的）。
+                # 老标记 [SKIP] 也认，避免模型习惯惯性带出来时误发。
+                # **私聊群聊都认**：这是模型的最终判断，不能被"私聊必回"覆盖掉,
+                # 否则这四个字会原样发到对方微信里。
+                _t = reply_text.upper()
+                _is_skip = ("[不回复了]" in reply_text
+                            or "[SKIP]" in _t
+                            or _t.strip("[]（）() ").replace("不回复了", "").strip() == "" and "不回复了" in reply_text)
                 if _is_skip:
                     skip_by_model = True
-                    log.info("模型判断不用回 %s（[SKIP]）", chat_name)
+                    log.info("模型判断不用回 %s（%s）", chat_name,
+                             reply_text[:20])
                     handled.append({"chat_id": chat_id, "chat_name": chat_name,
                                     "ok": True, "skipped_by_model": True,
                                     "reply": reply_text})
@@ -600,7 +624,14 @@ def reply_once(dry_run: bool = False,
                             "ok": False, "status": "exception",
                             "error": f"{type(e).__name__}: {e}"})
         finally:
-            if skip_by_model:
+            if fallback_done:
+                # AI 没回、已经用微信说了兜底话术 → 这条算处理完成，
+                # 推进 done / 记 handled，避免下一轮又发一遍兜底。
+                mark_done(chat_id, last_ts=last_ts)
+                _mark_handled(chat_id, last_ts)
+                _clear_retry(chat_id)
+                _clear_reply_cache(chat_id)
+            elif skip_by_model:
                 # 模型判断不用回：这是「处理完成」，不是「发送失败」。
                 # 必须在这里清 replying / 记 done，否则：
                 #   1) finally 会当成失败去 _bump_retry（重试 3 次后记 failed）

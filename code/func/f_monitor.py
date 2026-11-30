@@ -516,7 +516,12 @@ def list_pending(state_path: str = None,
         log.warning("清掉 %d 个超时 replying（>%ds）: %s",
                     len(stale), ttl_seconds, stale)
 
-    # 2) 还在回复中 → 本轮不取新的（串行，不抢窗口）
+    # 2) 清理过死会话 → 本轮也结束（用户定的流程：过期就删、流程结束，
+    #    不紧接着取新任务，让下一轮用干净状态重新开始）
+    if stale:
+        return []
+
+    # 3) 还有活跃的回复中会话 → 说明上一轮还在处理，本轮结束，不抢新的
     if replying:
         return []
 

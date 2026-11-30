@@ -267,6 +267,12 @@ REPLY_DEFAULTS = {
     # 回复控制台（随回复模块启动的网页；host=0.0.0.0 让局域网设备能开）
     "panel": {"enabled": True, "host": "0.0.0.0", "port": 8767, "links": []},
     "reply_if_last_is_me": False,
+    # 问 AI 的最长等待（秒）。到点就放弃这一轮，避免整条循环卡死。
+    # AI 有时思考很久，90 秒是折中值。
+    "reply_timeout_seconds": 90,
+    # agent_send 失败时用微信发这句兜底（B1），发完退出。
+    # 留空字符串 = 不发，只退出。
+    "fallback_ack": "（我这会儿有点卡，稍等一下）",
     # 聊天里的控制指令：命中关键词就直接改 reply_overrides，不经过 AI。
     # 群聊必须 @ 我 或 提到我名字；只有 owners 里说的才算。
     "preset_control": {
@@ -322,6 +328,7 @@ def load_reply_config() -> dict:
                 dg["other"] = wl["group_reply_probability"]
         for k in ("enabled", "self_name", "max_age_minutes", "skip_keywords",
                   "skip_chat_ids", "reply_if_last_is_me", "peer",
+                  "reply_timeout_seconds", "fallback_ack",
                   "reply_defaults", "reply_overrides", "panel"):
             if k in data:
                 cfg[k] = data[k]
