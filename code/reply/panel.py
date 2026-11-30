@@ -130,7 +130,7 @@ th:last-child,td:last-child{width:340px}
   table.list, table.list tbody{display:block}
   table.list thead{display:none}
   table.list.group tr{grid-template-areas:"name actions" "p1 p2" "p3 p4"}
-  table.list.dm tr{grid-template-areas:"name actions" "p1 p2"}
+  table.list.dm tr{grid-template-areas:"name actions" "p1 p2" "p3 p3"}
   table.list tr{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;
                 border:1px solid var(--line);border-radius:10px;padding:12px;
                 margin-bottom:10px;background:#101010}
@@ -145,7 +145,8 @@ th:last-child,td:last-child{width:340px}
   table.group td:nth-child(6){grid-area:actions;justify-self:end;align-self:center}
   table.dm td:nth-child(2){grid-area:p1}
   table.dm td:nth-child(3){grid-area:p2}
-  table.dm td:nth-child(4){grid-area:actions;justify-self:end;align-self:center}
+  table.dm td:nth-child(4){grid-area:p3}
+  table.dm td:nth-child(5){grid-area:actions;justify-self:end;align-self:center}
   table.list td[data-label]::before{content:attr(data-label);display:block;
                                     font-size:11px;color:var(--muted);margin-bottom:3px}
   table.list .spin{width:100%}
@@ -171,7 +172,7 @@ th:last-child,td:last-child{width:340px}
   /* 默认参数：手机同样拆成卡片（类型一行 + 参数两行） */
   table.def, table.def tbody{display:block}
   table.def thead{display:none}
-  table.def.def-dm tr{grid-template-areas:"name name" "p1 p2"}
+  table.def.def-dm tr{grid-template-areas:"name name" "p1 p2" "p3 p3"}
   table.def.def-group tr{grid-template-areas:"name name" "p1 p2" "p3 p4"}
   table.def tr{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;
                border:1px solid var(--line);border-radius:10px;padding:12px;
@@ -184,6 +185,7 @@ th:last-child,td:last-child{width:340px}
   table.def.def-group td:nth-child(5){grid-area:p4}
   table.def.def-dm td:nth-child(2){grid-area:p1}
   table.def.def-dm td:nth-child(3){grid-area:p2}
+  table.def.def-dm td:nth-child(4){grid-area:p3}
   table.def td[data-label]::before{content:attr(data-label);display:block;
                                    font-size:11px;color:var(--muted);margin-bottom:3px}
   table.def .spin{width:100%}
@@ -212,7 +214,7 @@ th:last-child,td:last-child{width:340px}
     </span>
   </h2>
   <table class="list dm">
-    <thead><tr><th>名字</th><th>概率</th><th>冷却(秒)</th><th></th></tr></thead>
+    <thead><tr><th>名字</th><th>提及</th><th>其他</th><th>冷却(秒)</th><th></th></tr></thead>
     <tbody id="dmBody"></tbody>
   </table>
 </div>
@@ -234,7 +236,7 @@ th:last-child,td:last-child{width:340px}
 <div class="card panel" data-panel="def" style="display:none">
   <h2 style="margin-top:0">默认参数</h2>
   <table class="def def-dm">
-    <thead><tr><th>类型</th><th>概率</th><th>冷却(秒)</th></tr></thead>
+    <thead><tr><th>类型</th><th>提及</th><th>其他</th><th>冷却(秒)</th></tr></thead>
     <tbody id="defDm"></tbody>
   </table>
   <table class="def def-group" style="margin-top:12px">
@@ -254,9 +256,10 @@ const FIELD = {at: '@我', mention: '提及', other: '其他',
 // 一键预设（私聊和群聊的「安静点」档不同）
 const PRESETS = {
   dm: [
-    {label:'禁言',    v:{at:1, mention:0,   other:0,   cooldown_seconds:99999}},
-    {label:'安静点',  v:{at:1, mention:1,   other:0.1, cooldown_seconds:10}},
-    {label:'热闹起来', v:{at:1, mention:1,   other:1,   cooldown_seconds:1}}
+    // 私聊没有 @；名字出现（提提及）按必回处理，所以 mention 恒为 1
+    {label:'禁言',    v:{mention:1, other:0,   cooldown_seconds:99999}},
+    {label:'安静点',  v:{mention:1, other:0.1, cooldown_seconds:10}},
+    {label:'热闹起来', v:{mention:1, other:1,   cooldown_seconds:1}}
   ],
   group: [
     {label:'禁言',    v:{at:1, mention:0,   other:0,   cooldown_seconds:99999}},
@@ -343,7 +346,7 @@ function renderDefaults() {
     tr.innerHTML = `<td>${label}</td>`;
     fields.forEach(f => {
       const td = document.createElement('td');
-      td.dataset.label = (kind === 'dm') ? '概率' : FIELD[f];
+      td.dataset.label = FIELD[f];
       td.appendChild(spin(d[f] ?? 1, 0.05, 0, 1, v => { d[f] = v;
         touch(`${label} ${FIELD[f]} = ${v}`); }));
       tr.appendChild(td);
@@ -356,7 +359,7 @@ function renderDefaults() {
     tr.appendChild(td);
     tb.appendChild(tr);
   };
-  build(document.getElementById('defDm'), 'dm', '私聊', ['other']);
+  build(document.getElementById('defDm'), 'dm', '私聊', ['mention', 'other']);
   build(document.getElementById('defGroup'), 'group', '群聊',
         ['at', 'mention', 'other']);
 }
@@ -380,14 +383,14 @@ function renderList(listKey) {
     nameTd.textContent = name;
     tr.appendChild(nameTd);
 
-    // 私聊没有 @/提及 的语义，只留「概率」这一档
-    (isDm ? ['other'] : ['at', 'mention', 'other']).forEach(f => {
+    // 私聊没有 @；名字出现按 mention 档（必回），所以只有提及/其他两档
+    (isDm ? ['mention', 'other'] : ['at', 'mention', 'other']).forEach(f => {
       const td = document.createElement('td');
-      td.dataset.label = isDm ? '概率' : FIELD[f];
+      td.dataset.label = FIELD[f];
       td.appendChild(spin(eff[f] ?? 1, 0.05, 0, 1, v => {
         ovOf(name)[f] = v;
         syncRow(listKey, name);       // 只切标签/按钮显隐，不重建整表
-        touch(`${name} ${isDm ? '概率' : FIELD[f]} = ${v}`);
+        touch(`${name} ${FIELD[f]} = ${v}`);
       }));
       tr.appendChild(td);
     });
@@ -412,10 +415,7 @@ function renderList(listKey) {
       c.className = 'chip';
       c.textContent = pr.label;
       c.onclick = () => {
-        // 私聊只认 other 一档，别把 at/mention 写进配置当垃圾键
-        Object.assign(ovOf(name), isDm
-          ? {other: pr.v.other, cooldown_seconds: pr.v.cooldown_seconds}
-          : pr.v);
+        Object.assign(ovOf(name), pr.v);
         renderList(listKey);
         touch(`${name} → ${pr.label}`);
       };

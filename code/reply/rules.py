@@ -172,8 +172,25 @@ def _at_recently(messages: list, self_name: str) -> bool:
     return _scan_tail(messages, lambda m: _at_me(m, self_name))
 
 
+def _named_anywhere(msg: dict, self_name: str) -> bool:
+    """文本里出现我的名字就算，不区分有没有 ``@`` 前缀。
+
+    私聊没有 @ 功能（用户确认），但「长按头像显示对方名字」等同于提到了
+    对方名字，所以私聊里名字出现就按 mention 档处理，语义跟群里的 @ 一致。
+    """
+    text = str((msg or {}).get("text") or "").casefold()
+    name = str(self_name or "").strip().casefold()
+    return bool(name) and (name in text)
+
+
 def _mentioned_recently(messages: list, self_name: str) -> bool:
+    """群里：提到了我的名字但**不是 @**（@ 由 find_at_messages 单独处理）。"""
     return _scan_tail(messages, lambda m: _mentions_me(m, self_name))
+
+
+def _named_recently(messages: list, self_name: str) -> bool:
+    """私聊：只要名字出现就算（@ 与否都算）。"""
+    return _scan_tail(messages, lambda m: _named_anywhere(m, self_name))
 
 
 def decide(chat_id: str, chat_name: str, is_group: bool,
@@ -245,13 +262,19 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
         dm = rules.get("dm") or []
         if not dm or not _in_list(chat_id, name, dm):
             return _no("私聊不在白名单")
-        # 私聊没有「@」和「只提到名字」的区别，只走 other 这一档。
-        # 默认 1.0 = 必回，行为跟以前一致；改成 0.5 就能给话疹降频。
+        # 私聊没有 @ 功能，但「提到我的名字」语义等同于群里的 @：
+        # 长按头像看到的就是名字，所以名字出现走 mention 档（默认必回）。
         prm = reply_params(rules, chat_id, name, is_group)
-        prob = prm["other"]
-        if prob <= 0 or random.random() >= prob:
-            return _no(f"私聊概率未命中（{prob:.0%}）")
-        hit_mode = f"私聊概率命中（{prob:.0%}）"
+        if _named_recently(messages, self_name):
+            prob = prm["mention"]
+            if prob <= 0 or random.random() >= prob:
+                return _no(f"私聊提及名字概率未命中（{prob:.0%}）")
+            hit_mode = f"私聊提及名字命中（{prob:.0%}）"
+        else:
+            prob = prm["other"]
+            if prob <= 0 or random.random() >= prob:
+                return _no(f"私聊概率未命中（{prob:.0%}）")
+            hit_mode = f"私聊概率命中（{prob:.0%}）"
 
     # 最后一句是不是自己
     if _is_self(last, self_name) and not rules.get("reply_if_last_is_me", False):

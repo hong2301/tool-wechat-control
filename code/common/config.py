@@ -252,6 +252,7 @@ REPLY_DEFAULTS = {
     # 两档参数：reply_defaults 按类型给默认，reply_overrides 每会话单独覆盖。
     # 三档概率 1.0 = 必回；覆盖只写要改的 key，其余继承 defaults（深合并一层）。
     "reply_defaults": {
+        # 私聊没有 @；mention = 名字出现（等同群里的 @），默认必回
         "dm": {"at": 1.0, "mention": 1.0, "other": 1.0, "cooldown_seconds": 0},
         "group": {"at": 1.0, "mention": 0.3, "other": 0.1,
                   "cooldown_seconds": 10},
