@@ -267,6 +267,23 @@ REPLY_DEFAULTS = {
     # 回复控制台（随回复模块启动的网页；host=0.0.0.0 让局域网设备能开）
     "panel": {"enabled": True, "host": "0.0.0.0", "port": 8767, "links": []},
     "reply_if_last_is_me": False,
+    # 聊天里的控制指令：命中关键词就直接改 reply_overrides，不经过 AI。
+    # 群聊必须 @ 我 或 提到我名字；只有 owners 里说的才算。
+    "preset_control": {
+        "enabled": True,
+        "owners": ["泰运长临"],
+        "max_age_minutes": 5,
+        "keywords": {
+            "mute": ["禁言", "闭嘴", "别说话", "安静"],
+            "quiet": ["安静点", "安静一点", "不要那么吵", "少说点", "小声点"],
+            "lively": ["热闹起来", "热闹点", "出来聊天", "多说点", "活跃点"],
+        },
+        "ack": {
+            "mute": "好，我不说话了",
+            "quiet": "好，我少说点",
+            "lively": "好，我来聊",
+        },
+    },
 }
 
 

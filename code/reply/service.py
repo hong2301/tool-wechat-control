@@ -27,6 +27,7 @@ from code.atom import wx_message, wx_source
 from code.common.logs import get_logger
 from code.func import send_text_to
 from code.func.f_monitor import list_pending, mark_done, mark_replying
+from code.reply import preset_control
 from . import client, rules as rules_mod
 
 log = get_logger(__name__)
@@ -262,6 +263,30 @@ def _recent_messages(chat_id: str, limit: int = CONTEXT_LIMIT) -> list:
         return []
 
 
+def _match_preset_command(is_group: bool, messages: list, rules: dict):
+    """最后一条消息是不是「控制指令」（改这个会话的回复频率）。"""
+    cfg = rules.get("preset_control") or {}
+    if not cfg.get("enabled", True):
+        return None
+    last = messages[-1] if messages else None
+    if not last:
+        return None
+    self_name = rules.get("self_name") or ""
+    return preset_control.detect(
+        messages, "", is_group, self_name, cfg,
+        at_me=rules_mod._at_me(last, self_name),
+        mentioned=rules_mod._mentions_me(last, self_name))
+
+
+def _apply_preset(chat_name: str, cmd: dict) -> None:
+    """把档位写进 reply_overrides（面板/回复模块下一轮就读到）。"""
+    from code.common.config import load_reply_config, save_reply_config
+    cfg = load_reply_config()
+    ov = dict(cfg.get("reply_overrides") or {})
+    ov[chat_name] = dict(cmd["values"])
+    save_reply_config({"reply_overrides": ov})
+
+
 def _build_prompt(chat_name: str, is_group: bool, messages: list,
                   has_at: bool = False) -> str:
     """只负责转发：原始对话 + 一句「微信那边来消息」，不写提示词。
@@ -464,6 +489,30 @@ def reply_once(dry_run: bool = False,
                             "reason": "取不到上下文"})
             log.info("跳过 %s：取不到上下文", chat_name)
             continue
+        # 控制指令：字符串匹配，命中就直接改档位 + 回一句固定话术，
+        # 不经过 AI（AI 会「演一场」说已经改了，实际没调工具）。
+        # 放在冷却/概率之前——不然「安静点」这条指令本身会被 10% 概率吃掉。
+        _cmd = _match_preset_command(is_group, messages, rules)
+        if _cmd:
+            cmd_ok = False
+            try:
+                _apply_preset(chat_name, _cmd)
+                cmd_ok = True
+                sent = send_text_to(chat_name, _cmd["ack"])
+                log.info("控制指令 %s：%s「%s」→ %s，确认已发（%s）",
+                         chat_name, _cmd["sender"], _cmd["text"], _cmd["label"],
+                         "成功" if sent.get("ok") else sent.get("message"))
+            except Exception:
+                log.exception("控制指令执行失败 %s", chat_name)
+            # 不走正常回复管线：直接清掉这条，免得被三档概率/冷却再处理一次
+            mark_replying(chat_id)
+            mark_done(chat_id, last_ts=last_ts)
+            _mark_handled(chat_id, last_ts)
+            handled.append({"chat_id": chat_id, "chat_name": chat_name,
+                            "ok": cmd_ok, "status": "preset",
+                            "preset": _cmd["preset"], "reply": _cmd["ack"]})
+            continue
+
         _at_all = rules_mod.find_at_messages(messages, rules.get("self_name") or "")
         _at_by_key = {rules_mod.at_key(chat_id, m): m for m in _at_all}
         decision = rules_mod.decide(chat_id, chat_name, is_group, messages,

@@ -22,6 +22,7 @@ import threading
 from typing import Optional
 
 from ..common.config import load_reply_config, save_reply_config
+from . import presets as presets_mod
 from ..common.logs import get_logger
 
 log = get_logger(__name__)
@@ -253,20 +254,10 @@ let timer = null;
 const FIELD = {at: '@我', mention: '提及', other: '其他',
                cooldown_seconds: '冷却'};
 
-// 一键预设（私聊和群聊的「安静点」档不同）
-const PRESETS = {
-  dm: [
-    // 私聊没有 @；名字出现（提提及）按必回处理，所以 mention 恒为 1
-    {label:'禁言',    v:{mention:1, other:0,   cooldown_seconds:99999}},
-    {label:'安静点',  v:{mention:1, other:0.1, cooldown_seconds:10}},
-    {label:'热闹起来', v:{mention:1, other:1,   cooldown_seconds:1}}
-  ],
-  group: [
-    {label:'禁言',    v:{at:1, mention:0,   other:0,   cooldown_seconds:99999}},
-    {label:'安静点',  v:{at:1, mention:0.3, other:0.1, cooldown_seconds:10}},
-    {label:'热闹起来', v:{at:1, mention:1,   other:1,   cooldown_seconds:1}}
-  ]
-};
+// 预设表由 /api/config 的 presets 字段提供（后端 code/reply/presets.py 是唯一出处）
+function presetsOf(kind) {
+  return (CFG && CFG.presets && CFG.presets[kind]) || [];
+}
 
 function toast(t, err) {
   const m = document.getElementById('msg');
@@ -410,12 +401,12 @@ function renderList(listKey) {
 
     const chips = document.createElement('span');
     chips.className = 'chips';
-    PRESETS[kind].forEach(pr => {
+    presetsOf(kind).forEach(pr => {
       const c = document.createElement('button');
       c.className = 'chip';
       c.textContent = pr.label;
       c.onclick = () => {
-        Object.assign(ovOf(name), pr.v);
+        Object.assign(ovOf(name), pr.values);
         renderList(listKey);
         touch(`${name} → ${pr.label}`);
       };
@@ -598,7 +589,10 @@ def create_app():
     @app.get("/api/config")
     def get_config():
         try:
-            return jsonify({"ok": True, "data": load_reply_config()})
+            cfg = load_reply_config()
+            # 预设表由后端给（唯一出处 code/reply/presets.py），前端不再硬编码
+            cfg["presets"] = presets_mod.as_panel_payload()
+            return jsonify({"ok": True, "data": cfg})
         except Exception as e:
             return jsonify({"ok": False, "message": f"{type(e).__name__}: {e}"})
 
