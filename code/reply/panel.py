@@ -254,12 +254,12 @@ const FIELD = {at: '@我', mention: '提及', other: '其他',
 // 一键预设（私聊和群聊的「安静点」档不同）
 const PRESETS = {
   dm: [
-    {label:'禁言',    v:{at:0, mention:0,   other:0,   cooldown_seconds:99999}},
+    {label:'禁言',    v:{at:1, mention:0,   other:0,   cooldown_seconds:99999}},
     {label:'安静点',  v:{at:1, mention:1,   other:0.1, cooldown_seconds:10}},
     {label:'热闹起来', v:{at:1, mention:1,   other:1,   cooldown_seconds:1}}
   ],
   group: [
-    {label:'禁言',    v:{at:0, mention:0,   other:0,   cooldown_seconds:99999}},
+    {label:'禁言',    v:{at:1, mention:0,   other:0,   cooldown_seconds:99999}},
     {label:'安静点',  v:{at:1, mention:0.3, other:0.1, cooldown_seconds:10}},
     {label:'热闹起来', v:{at:1, mention:1,   other:1,   cooldown_seconds:1}}
   ]
