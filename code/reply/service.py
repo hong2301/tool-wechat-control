@@ -154,12 +154,6 @@ def _retry_blocked(chat_id: str) -> bool:
     return int(info.get("next_at") or 0) > int(time.time())
 
 
-def _last_handled_ts(chat_id: str) -> int:
-    """上次**处理过**的消息时间戳（回复成功或按规则跳过都算）。"""
-    st = _read_state()
-    return int((st.get("last_replied") or {}).get(chat_id) or 0)
-
-
 def _last_reply_at(chat_id: str) -> int:
     """这个会话上次「发送成功」的时间戳（用于群聊冷却）。"""
     st = _read_state()
@@ -431,8 +425,7 @@ def reply_once(dry_run: bool = False,
             log.info("跳过 %s：取不到上下文", chat_name)
             continue
         decision = rules_mod.decide(chat_id, chat_name, is_group, messages,
-                                    state=item, rules=rules,
-                                    since_ts=_last_handled_ts(chat_id))
+                                    state=item, rules=rules)
         if not decision["reply"]:
             # 跳过也要「取走」（mark_replying -> mark_done），否则群聊概率会
             # 每轮重抽、日志刷屏。下一轮有新消息时会重新进入 pending。
