@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import os
 import shutil
-from ..common import config
 from ..common.engine import ensure_engine, missing_deps
 from ..common.logs import get_logger
 from ..common.paths import ensure_cache_dir

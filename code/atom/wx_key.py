@@ -21,7 +21,7 @@ from typing import Optional
 
 from ..common import config
 from ..common.engine import ensure_engine, missing_deps
-from ..common.logs import get_logger, mask_key, mask_salt
+from ..common.logs import get_logger, mask_key
 from ..common.result import EC, fail, ok
 
 log = get_logger(__name__)

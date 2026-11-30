@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import ctypes
 import time
-from typing import Optional
 
 from ..common.logs import get_logger
 

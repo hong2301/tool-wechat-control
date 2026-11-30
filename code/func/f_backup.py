@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import os
 
 from ..atom import wx_data_dir, wx_decrypt, wx_key
 from ..common.logs import get_logger

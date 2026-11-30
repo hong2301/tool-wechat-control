@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from ..atom import wx_source
 from ..common.logs import get_logger
-from ..common.result import ok
 
 log = get_logger(__name__)
 
