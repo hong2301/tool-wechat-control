@@ -100,9 +100,15 @@ def update_config(**kwargs) -> dict:
 
 
 def output_root() -> str:
-    """导出/备份的默认根目录（项目 data/，可被配置覆盖）。"""
+    """导出/备份的默认根目录。
+
+    优先用配置里的 ``output_dir``（支持 ``~`` 和 ``%VAR%``），否则用 exe 同目录的 ``data/``。
+    **建议显式配一个**（比如 ``~/.wechat_controller/exports``），否则导出的文件会落在
+    exe 所在目录 —— 技能目录 / Program Files 里出现 data/exports 就是这个原因。
+    """
     cfg = load_config()
-    root = cfg.get("output_dir") or data_dir()
+    raw = cfg.get("output_dir") or data_dir()
+    root = os.path.expandvars(os.path.expanduser(str(raw)))
     os.makedirs(root, exist_ok=True)
     return root
 
