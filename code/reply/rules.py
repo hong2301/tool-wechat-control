@@ -10,8 +10,8 @@
 5. 最后一句是自己发的（``reply_if_last_is_me=false`` 时跳过）
 6. 消息太旧（``max_age_minutes``）
 
-    decide(chat_id, chat_name, is_group, messages, state, rules)
-        → {"reply": bool, "reason": str, "log_only": bool}
+    decide(chat_id, chat_name, is_group, messages, rules, at_seen)
+        → {"reply": bool, "reason": str, "log_only": bool, "at_new": list}
 """
 
 from __future__ import annotations
@@ -194,17 +194,16 @@ def _named_recently(messages: list, self_name: str) -> bool:
 
 
 def decide(chat_id: str, chat_name: str, is_group: bool,
-           messages: list, state: dict = None, rules: dict = None,
+           messages: list, rules: dict = None,
            at_seen: dict = None) -> dict:
     """判断该不该回。
 
     Args:
         messages: 该会话最近的消息（时间升序，含 side/text/sender/timestamp）
-        state: ``{"last_reply_ts": ..., "replies_last_hour": [...]}``（可选）
         rules: 规则 dict；省略时读 rules.json
+        at_seen: 已处理过的 @ 去重表（``{key: {...}}``）
     """
     rules = rules if rules is not None else load_rules()
-    state = state or {}
     self_name = rules.get("self_name") or "salingo"
 
     at_new_keys: list = []

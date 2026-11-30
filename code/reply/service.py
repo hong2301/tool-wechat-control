@@ -467,8 +467,7 @@ def reply_once(dry_run: bool = False,
         _at_all = rules_mod.find_at_messages(messages, rules.get("self_name") or "")
         _at_by_key = {rules_mod.at_key(chat_id, m): m for m in _at_all}
         decision = rules_mod.decide(chat_id, chat_name, is_group, messages,
-                                    state=item, rules=rules,
-                                    at_seen=_at_seen())
+                                    rules=rules, at_seen=_at_seen())
         # 判定完就把「本次看到的新 @」写进表（用户要求：不管回没回都记）
         _add_at_seen(decision.get("at_new") or [], chat_name, _at_by_key)
         if not decision["reply"]:
