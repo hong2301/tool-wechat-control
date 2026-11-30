@@ -13,12 +13,13 @@
 
 用法::
 
-    python code/build_exe.py all                # 打包 + 部署到 dist/（要先停服务）
-    python code/build_exe.py all --stage        # 只打包到 build/dist/，不停服务
-    python code/build_exe.py reply --stage      # 单个
+    python code/build_exe.py all                # 打包三个，产物进 dist/
+    python code/build_exe.py reply              # 单个
 
-``--stage`` 用于「服务正在跑、不想停」的场景：产物在 ``build/dist/<target>/``，
-等真要换时再拷到 ``dist/``（那时才需要停进程）。
+``dist/`` 是**构建产物仓库**（不运行），已跑着的 exe 在 Program Files，
+所以打包不需要停服务。真正换包用 ``dist/deploy.ps1``。
+
+``--stage`` 保留为兼容（行为和默认一样）。
 
 打包约定：
     - code/ + code/vendor/src（解析引擎）随 exe 走
@@ -124,14 +125,16 @@ def build(target: str = "ctrl", mode: str = "onefile", deploy: bool = True) -> i
             print(f"打包失败，未生成: {exe}")
             return 1
         size = os.path.getsize(exe) / 1024 / 1024
-        if not deploy:
-            # 只打包不部署：产物留在 build/dist 里，等真正换包时再拷（避免停服务）
-            print(f"已打包（未部署）: {exe} ({size:.1f} MB)")
-            return 0
+        # 总是同步到 dist/：dist 是构建产物仓库，**不运行**，不会被文件锁影响。
+        # 部署到运行目录（Program Files）是 deploy.ps1 的事，build 不管。
+        # （之前 --stage 跳过这一步，导致 dist 里留着旧包，comet 按 dist 装成了旧版）
         os.makedirs(DIST, exist_ok=True)
         dst = os.path.join(DIST, f"{name}.exe")
-        shutil.copy2(exe, dst)
-        print(f"完成: {dst} ({size:.1f} MB)")
+        try:
+            shutil.copy2(exe, dst)
+            print(f"完成: {dst} ({size:.1f} MB)")
+        except PermissionError:
+            print(f"WARN: dist 被占用，产物留在 {exe}")
         return 0
 
     src_dir = os.path.join(BUILD, "dist", target, name)

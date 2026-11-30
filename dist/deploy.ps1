@@ -18,6 +18,14 @@ param(
 #        powershell -Verb RunAs -File deploy.ps1
 #      只换一个：powershell -Verb RunAs -File deploy.ps1 -Only wechat_reply.exe
 #
+# 不需要提权：
+#   只要目标目录的 ACL 允许当前用户 Modify（Program Files 下的目录用
+#   icacls /grant 授权过，用户目录天然可写），普通权限就能跑。
+#   提权反而更容易出问题：Start-Process -Verb RunAs -Wait 的返回时机不可靠，
+#   会出现「UAC 点了是、但脚本其实没执行」的静默失败（2026-11-30 comet 实测）。
+#   正确用法：
+#     powershell -NoProfile -ExecutionPolicy Bypass -File deploy.ps1 -Only xxx.exe
+#
 # 为什么不直接从共享盘拷：
 #   · 提权进程看不到 Z: 这种用户映射盘
 #   · UNC 路径（\\host\share\...）在提权进程里也是**概率性可用**
