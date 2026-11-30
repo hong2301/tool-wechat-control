@@ -10,7 +10,7 @@
 1. **群聊必须 @ 我 或 提到我名字**才算指令
    （群里有人说「大家安静一下」不该把这个群禁言）
 2. **任何人在这个会话里说都生效**（不需要是主人）
-3. **不经过 AI**：命中就直接改配置 + 回一句固定话术
+3. **只改频率，不截断消息**：这条消息仍正常走回复，新频率下次生效
 
 另外三个必要的防护：
 
@@ -38,12 +38,6 @@ DEFAULT_KEYWORDS = {
     "mute": ["禁言", "闭嘴", "别说话", "安静"],
     "quiet": ["安静点", "安静一点", "不要那么吵", "少说点", "小声点"],
     "lively": ["热闹起来", "热闹点", "出来聊天", "多说点", "活跃点"],
-}
-
-DEFAULT_ACK = {
-    "mute": "好，我不说话了",
-    "quiet": "好，我少说点",
-    "lively": "好，我来聊",
 }
 
 # 匹配前剔掉的噪声字符（标点、空白、引号、括号）。不影响「多几个字」的判断。
@@ -133,7 +127,7 @@ def detect(messages: list, chat_name: str, is_group: bool,
 
     Returns:
         ``{"preset": "mute", "text": 原文, "sender": 发送者,
-           "values": {...}, "ack": "话术"}``；不是指令返回 None
+           "values": {...}}``；不是指令返回 None
     """
     cfg = cfg or {}
     if not cfg.get("enabled", True):
@@ -162,14 +156,11 @@ def detect(messages: list, chat_name: str, is_group: bool,
         return None
 
     kind = "group" if is_group else "dm"
-    ack_table = cfg.get("ack") or {}
-    ack = str(ack_table.get(preset) or DEFAULT_ACK.get(preset) or "好")
     return {
         "preset": preset,
         "label": presets_mod.PRESET_LABEL.get(preset, preset),
         "text": _msg_text(last),
         "sender": _sender(last),
         "values": presets_mod.values_for(kind, preset),
-        "ack": ack,
         "kind": kind,
     }

@@ -489,29 +489,23 @@ def reply_once(dry_run: bool = False,
                             "reason": "取不到上下文"})
             log.info("跳过 %s：取不到上下文", chat_name)
             continue
-        # 控制指令：字符串匹配，命中就直接改档位 + 回一句固定话术，
-        # 不经过 AI（AI 会「演一场」说已经改了，实际没调工具）。
-        # 放在冷却/概率之前——不然「安静点」这条指令本身会被 10% 概率吃掉。
+        # 控制指令：命中就改这个会话的回复频率。
+        #
+        # **只改频率，不截断消息**——这条消息仍走正常的 decide/AI/回复链路。
+        # `rules` 是这一轮开头 load 的快照，所以本次判定仍用旧频率，
+        # 新的频率从**下一次**识别开始生效（正是用户要的语义）。
+        #
+        # 放这么早是为了让它不受「冷却」「三档概率」影响——那些是回复判定，
+        # 不是指令判定。指令若被 10% 概率吃掉，就成了「时灵时不灵」。
         _cmd = _match_preset_command(is_group, messages, rules)
         if _cmd:
-            cmd_ok = False
             try:
                 _apply_preset(chat_name, _cmd)
-                cmd_ok = True
-                sent = send_text_to(chat_name, _cmd["ack"])
-                log.info("控制指令 %s：%s「%s」→ %s，确认已发（%s）",
-                         chat_name, _cmd["sender"], _cmd["text"], _cmd["label"],
-                         "成功" if sent.get("ok") else sent.get("message"))
+                log.info("控制指令 %s：%s「%s」→ %s（%s，下次识别生效）",
+                         chat_name, _cmd["sender"], _cmd["text"],
+                         _cmd["label"], _cmd["values"])
             except Exception:
                 log.exception("控制指令执行失败 %s", chat_name)
-            # 不走正常回复管线：直接清掉这条，免得被三档概率/冷却再处理一次
-            mark_replying(chat_id)
-            mark_done(chat_id, last_ts=last_ts)
-            _mark_handled(chat_id, last_ts)
-            handled.append({"chat_id": chat_id, "chat_name": chat_name,
-                            "ok": cmd_ok, "status": "preset",
-                            "preset": _cmd["preset"], "reply": _cmd["ack"]})
-            continue
 
         _at_all = rules_mod.find_at_messages(messages, rules.get("self_name") or "")
         _at_by_key = {rules_mod.at_key(chat_id, m): m for m in _at_all}
