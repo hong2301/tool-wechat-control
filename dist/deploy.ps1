@@ -152,6 +152,13 @@ if ($allOk) {
             Start-Sleep -Seconds 8
             $m = @(Get-Process wechat_monitor -ErrorAction SilentlyContinue)
             $r = @(Get-Process wechat_reply -ErrorAction SilentlyContinue)
+            # onefile 刚启动时只看到父进程（子进程还在解包），等 5 秒复查一次，
+            # 免得打印出「reply 1 个」让人以为出问题（comet 2026-11-30 实测）。
+            if ($r.Count -lt 2 -and $m.Count -ge 1) {
+                Start-Sleep -Seconds 5
+                $m = @(Get-Process wechat_monitor -ErrorAction SilentlyContinue)
+                $r = @(Get-Process wechat_reply -ErrorAction SilentlyContinue)
+            }
             L "  monitor: $($m.Count) 个  $($m.Id -join ',')"
             L "  reply:   $($r.Count) 个  $($r.Id -join ',')"
             if ($m.Count -ge 1 -and $r.Count -ge 1) {
