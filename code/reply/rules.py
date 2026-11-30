@@ -116,6 +116,28 @@ def _scan_tail(messages: list, pred) -> bool:
     return False
 
 
+def at_key(chat_id: str, msg: dict) -> str:
+    """一条 @ 消息的唯一 id：``chat_id:ts:正文前20字``。
+
+    只用 ts 不够（微信同秒多条不罕见），加上正文前缀才不撞。
+    """
+    ts = int((msg or {}).get("timestamp") or 0)
+    text = str((msg or {}).get("text") or "")[:20]
+    return f"{chat_id}:{ts}:{text}"
+
+
+def find_at_messages(messages: list, self_name: str) -> list:
+    """这批消息里**所有**「@ 我」的消息（含已处理过的，去重交给调用方）。"""
+    out = []
+    for m in messages or []:
+        m = m or {}
+        if m.get("side") == "me":
+            continue
+        if _at_me(m, self_name):
+            out.append(m)
+    return out
+
+
 def _at_recently(messages: list, self_name: str) -> bool:
     return _scan_tail(messages, lambda m: _at_me(m, self_name))
 
@@ -125,7 +147,8 @@ def _mentioned_recently(messages: list, self_name: str) -> bool:
 
 
 def decide(chat_id: str, chat_name: str, is_group: bool,
-           messages: list, state: dict = None, rules: dict = None) -> dict:
+           messages: list, state: dict = None, rules: dict = None,
+           at_seen: dict = None) -> dict:
     """判断该不该回。
 
     Args:
@@ -137,8 +160,12 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
     state = state or {}
     self_name = rules.get("self_name") or "salingo"
 
+    at_new_keys: list = []
+    hit_mode = ""
+
     def _no(reason: str, log_only: bool = False):
-        return {"reply": False, "reason": reason, "log_only": log_only}
+        return {"reply": False, "reason": reason, "log_only": log_only,
+                "at_new": at_new_keys}
 
     if not rules.get("enabled", True):
         return _no("规则总开关关闭")
@@ -161,8 +188,15 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
         groups = rules.get("groups") or []
         if not groups or not _in_list(chat_id, name, groups):
             return _no("群聊不在白名单")
-        if rules.get("reply_when_mentioned", True) and                 _at_recently(messages, self_name):
-            pass                      # 真 @ 我 → 必回
+        # @ 必回，但要**去重**：同一条 @ 被处理过就不再算「新 @」，
+        # 否则在「我方回复落库前（~12s）」那段窗口里，每次来新闲聊都会
+        # 重新扫到这条旧 @ → 判成必回 → 连环回复（2026-11-30 实测）。
+        at_all = find_at_messages(messages, self_name)
+        at_new = [m for m in at_all if at_key(chat_id, m) not in (at_seen or {})]
+        at_new_keys = [at_key(chat_id, m) for m in at_new]
+
+        if at_new and rules.get("reply_when_mentioned", True):
+            hit_mode = f"@ 我，必回（新 @ ×{len(at_new)}）"
         elif _mentioned_recently(messages, self_name):
             # 只提到名字（没 @）→ 走 mention_probability
             prob = float(rules.get("mention_probability", 0.3) or 0)
@@ -199,7 +233,12 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
         if len(recent) >= limit:
             return _no(f"该会话一小时已回 {len(recent)} 次（上限 {limit}）")
 
-    # 敏感内容
     # 没有敏感词这一层：危险动作靠白名单 + 频率上限 + 模型自己的边界兜，
     # 用关键词判会把正常对话也拦掉（群里聊「密码」不该不回）。
-    return {"reply": True, "reason": "通过全部规则", "log_only": False}
+    if not is_group:
+        reason = "通过（私聊白名单）"
+        at_new_keys = []
+    else:
+        reason = f"通过（{hit_mode}）" if hit_mode else "通过（群聊）"
+    return {"reply": True, "reason": reason, "log_only": False,
+            "at_new": at_new_keys}

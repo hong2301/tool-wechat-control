@@ -154,6 +154,44 @@ def _retry_blocked(chat_id: str) -> bool:
     return int(info.get("next_at") or 0) > int(time.time())
 
 
+AT_SEEN_MAX = 50            # @ 去重表上限（超了删最旧的）
+
+
+def _at_seen() -> dict:
+    """已处理过的 @ 消息表：``{at_key: {chat, time, text, handled_at}}``。"""
+    st = _read_state()
+    return dict(st.get("at_seen") or {})
+
+
+def _add_at_seen(keys: list, chat_name: str, by_key: dict = None) -> None:
+    """把「判定过的 @」写进表。
+
+    用户定的规则是**判定完就写**：不管最后回没回、发没发成功，只要这条 @
+    参与过一次判定就不再算「新 @」。否则它在下一次判定里又会被当必回，
+    而那时我方回复可能还没落库（~12 秒），就会连环回复。
+    """
+    if not keys:
+        return
+    st = _read_state()
+    seen = st.setdefault("at_seen", {})
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    for k in keys:
+        if k in seen:
+            continue
+        meta = (by_key or {}).get(k) or {}
+        seen[k] = {
+            "chat": chat_name,
+            "time": meta.get("time") or "",
+            "text": str(meta.get("text") or "")[:40],
+            "handled_at": now,
+        }
+    if len(seen) > AT_SEEN_MAX:
+        old = sorted(seen, key=lambda x: seen[x].get("handled_at") or "")
+        for k in old[:len(seen) - AT_SEEN_MAX]:
+            seen.pop(k, None)
+    _write_state(st)
+
+
 def _last_reply_at(chat_id: str) -> int:
     """这个会话上次「发送成功」的时间戳（用于群聊冷却）。"""
     st = _read_state()
@@ -424,8 +462,13 @@ def reply_once(dry_run: bool = False,
                             "reason": "取不到上下文"})
             log.info("跳过 %s：取不到上下文", chat_name)
             continue
+        _at_all = rules_mod.find_at_messages(messages, rules.get("self_name") or "")
+        _at_by_key = {rules_mod.at_key(chat_id, m): m for m in _at_all}
         decision = rules_mod.decide(chat_id, chat_name, is_group, messages,
-                                    state=item, rules=rules)
+                                    state=item, rules=rules,
+                                    at_seen=_at_seen())
+        # 判定完就把「本次看到的新 @」写进表（用户要求：不管回没回都记）
+        _add_at_seen(decision.get("at_new") or [], chat_name, _at_by_key)
         if not decision["reply"]:
             # 跳过也要「取走」（mark_replying -> mark_done），否则群聊概率会
             # 每轮重抽、日志刷屏。下一轮有新消息时会重新进入 pending。
