@@ -530,6 +530,7 @@ def reply_once(dry_run: bool = False,
         # 标记回复中（避免下一轮重复处理）
         mark_replying(chat_id)
         sent_ok = False
+        skip_by_model = False
         try:
             # 上次生成过、只是没发出去 → 直接复用，不再问 AI
             reply_text = _cached_reply(chat_id, last_ts)
@@ -558,11 +559,13 @@ def reply_once(dry_run: bool = False,
                                     "error": f"{client._peer_name(peer_addr)} 回了空内容"})
                     continue
                 # 模型自己判断「不用回」：prompt 里约定了 [SKIP]。
-                # 判定用「包含」（模型常回「[SKIP] 晚安」这种带解释的）；
-                # 只对群聊生效 —— 私聊三档都是必回，不能被 SKIP 吃掉。
+                # 判定用「包含」（模型常回「[SKIP] 晚安」这种带解释的）。
+                # **私聊群聊都认**：SKIP 是模型的最终判断，不能被"私聊必回"
+                # 覆盖掉——否则 [SKIP] 这四个字会原样发到对方微信里。
                 _is_skip = ("[SKIP]" in reply_text.upper()
                             or reply_text.strip("[]（）() ").upper() == "SKIP")
-                if is_group and _is_skip:
+                if _is_skip:
+                    skip_by_model = True
                     log.info("模型判断不用回 %s（[SKIP]）", chat_name)
                     handled.append({"chat_id": chat_id, "chat_name": chat_name,
                                     "ok": True, "skipped_by_model": True,
@@ -593,7 +596,16 @@ def reply_once(dry_run: bool = False,
                             "ok": False, "status": "exception",
                             "error": f"{type(e).__name__}: {e}"})
         finally:
-            if sent_ok:
+            if skip_by_model:
+                # 模型判断不用回：这是「处理完成」，不是「发送失败」。
+                # 必须在这里清 replying / 记 done，否则：
+                #   1) finally 会当成失败去 _bump_retry（重试 3 次后记 failed）
+                #   2) replying 没人清，list_pending 会一直返回空（等 600s TTL）
+                mark_done(chat_id, last_ts=last_ts)
+                _mark_handled(chat_id, last_ts)
+                _clear_retry(chat_id)
+                _clear_reply_cache(chat_id)
+            elif sent_ok:
                 # 只有真发出去才推进 done / 记 handled —— 否则这条消息会被
                 # _already_handled 永久跳过（发送失败也推进 = 静默丢消息）。
                 _mark_handled(chat_id, last_ts)
