@@ -27,7 +27,7 @@ from code.atom import wx_message, wx_source
 from code.common.logs import get_logger
 from code.func import send_text_to
 from code.func.f_monitor import list_pending, mark_done, mark_replying
-from code.reply import preset_control
+from code.reply import llm as llm_mod, preset_control
 from . import client, rules as rules_mod
 
 log = get_logger(__name__)
@@ -307,12 +307,9 @@ def _build_prompt(chat_name: str, is_group: bool, messages: list,
             ("（群聊）" if is_group else "（私聊）"))
     # 带上时间：之前只给「谁：内容」，salingo 全靠猜，说时间不准。
     # 每条前加 [HH:MM]（来自消息的 time 字段），头部再给一次「现在」。
-    lines = [head, f"现在 {time.strftime('%H:%M')}"]
-    # 被 @ 时是必回，不给「不回」的选项（避免模型对 @ 也说不用回）。
-    # 没有 @ 时才让它自己判断：群聊里「晚安」「哈哈」这类收尾话不该必回。
-    if not has_at:
-        lines.append("不回复的话发送[不回复了]")
-    lines.append("")
+    # 不再让模型输出「[不回复了]」这种占位标记：要不要发由 reply 侧的
+    # judge 模型看「对方说的 + 它准备回的」来判（llm.should_send）。
+    lines = [head, f"现在 {time.strftime('%H:%M')}", ""]
     for m in messages[-CONTEXT_LIMIT:]:
         who = "我" if m.get("side") == "me" else (m.get("sender") or chat_name)
         text = (m.get("text") or "").replace("\n", " ")
@@ -471,27 +468,20 @@ def reply_once(dry_run: bool = False,
             # 上次发送失败，还没到重试时间 —— 静默等（不打日志，避免每秒刷屏）
             continue
 
-        # **控制指令要排在冷却/概率之前**：它们属于「回复判定」，不该挡住
-        # 「改配置」这件事。否则刚回过一次（10 秒冷却内）发「热闹起来」会被
-        # 冷却静默吞掉，用户看到的是「指令时灵时不灵」。
-        #
-        # 代价是每条待回复会话都要取一次消息（~140ms），比原来多一次查询；
-        # 但 pending 通常只有 1 个，可以接受。
+        # **关键词只是候选，不在这里改档位**。
+        # 真正决定要不要切的是第 10 步：把小猫自己应的话喂给 judge 模型。
+        # 这里只做三件事：记候选、跳过冷却、跳过概率（see decide 的
+        # skip_probability）——否则「安静点」这条指令会被 10% 概率或冷却吞掉，
+        # 根本走不到 AI，也就没有「小猫的话」可判。
         messages = _recent_messages(chat_id)
+        _candidate = None
         if messages:
-            _cmd = _match_preset_command(is_group, messages, rules)
-            if _cmd:
-                try:
-                    _apply_preset(chat_name, _cmd)
-                    log.info("控制指令 %s：%s「%s」→ %s（%s，下一条起生效）",
-                             chat_name, _cmd["sender"], _cmd["text"],
-                             _cmd["label"], _cmd["values"])
-                    # 改档位不影响本轮回复：冷却和概率都还用本轮开头的快照。
-                    # 否则「禁言」会立刻把冷却拉到 99999 秒，把这条指令消息
-                    # 自己挡掉（用户实测：22:15 刚回过，22:16 说禁言 → 被跳过）。
-                    # 新档位的冷却/概率从**下一条**消息开始生效。
-                except Exception:
-                    log.exception("控制指令执行失败 %s", chat_name)
+            _candidate = _match_preset_command(is_group, messages, rules)
+            if _candidate:
+                log.info("关键词命中 %s：%s「%s」→ 候选「%s」"
+                         "（跳过冷却/概率，等小猫应答再决定）",
+                         chat_name, _candidate["sender"], _candidate["text"],
+                         _candidate["label"])
 
         if _already_handled(chat_id, last_ts):
             # 处理过也要把它取走：monitor 在时间窗口内会持续把这条消息写回
@@ -514,8 +504,9 @@ def reply_once(dry_run: bool = False,
 
         # 冷却：来自「默认 + 本会话覆盖」，0 = 不冷却（私聊默认 0）
         # 放在控制指令之后 —— 指令已经执行完了，这里只决定「这条消息回不回」。
-        _cd = int(rules_mod.reply_params(rules, chat_id, chat_name,
-                                        is_group)["cooldown_seconds"])
+        _cd = 0 if _candidate else int(
+            rules_mod.reply_params(rules, chat_id, chat_name,
+                                   is_group)["cooldown_seconds"])
         if _cd:
             _last = _last_reply_at(chat_id)
             if _last and time.time() - _last < _cd:
@@ -529,7 +520,8 @@ def reply_once(dry_run: bool = False,
         _at_all = rules_mod.find_at_messages(messages, rules.get("self_name") or "")
         _at_by_key = {rules_mod.at_key(chat_id, m): m for m in _at_all}
         decision = rules_mod.decide(chat_id, chat_name, is_group, messages,
-                                    rules=rules, at_seen=_at_seen())
+                                    rules=rules, at_seen=_at_seen(),
+                                    skip_probability=bool(_candidate))
         # 判定完就把「本次看到的新 @」写进表（用户要求：不管回没回都记）
         _add_at_seen(decision.get("at_new") or [], chat_name, _at_by_key)
         if not decision["reply"]:
@@ -551,6 +543,14 @@ def reply_once(dry_run: bool = False,
         sent_ok = False
         skip_by_model = False
         ai_gave_up = False
+        # judge 模型配置 + 对方最后说的那句话（后面 should_send /
+        # confirm_preset 都要用，提前算好，避免两条分支各写一遍）
+        _llm_cfg = (rules.get("preset_control") or {}).get("llm") or {}
+        _user_text = ""
+        for _m in reversed(messages):
+            if str(_m.get("side") or "") != "me":
+                _user_text = str(_m.get("text") or "")
+                break
         try:
             # 上次生成过、只是没发出去 → 直接复用，不再问 AI
             reply_text = _cached_reply(chat_id, last_ts)
@@ -584,23 +584,16 @@ def reply_once(dry_run: bool = False,
                                     "ok": False, "status": "empty_reply",
                                     "error": f"{client._peer_name(peer_addr)} 回了空内容"})
                     continue
-                # 模型自己判断「不用回」：prompt 里约定了 [不回复了]。
-                # 判定用「包含」（模型常回「[不回复了] 晚安」这种带解释的）。
-                # 老标记 [SKIP] 也认，避免模型习惯惯性带出来时误发。
-                # **私聊群聊都认**：这是模型的最终判断，不能被"私聊必回"覆盖掉,
-                # 否则这四个字会原样发到对方微信里。
-                _t = reply_text.upper()
-                _is_skip = ("[不回复了]" in reply_text
-                            or "[SKIP]" in _t
-                            or _t.strip("[]（）() ").replace("不回复了", "").strip() == "" and "不回复了" in reply_text)
-                if _is_skip:
+                # 要不要发：交给 judge 模型看「对方说的 + 它准备回的」。
+                # 不再用「[不回复了]」占位标记（太固化），也不再靠关键词。
+                # 模型挂了 → should_send 返回 True，宁可发也不吞消息。
+                _send_ok_by_judge = llm_mod.should_send(
+                    reply_text, chat_name, is_group, _llm_cfg,
+                    user_text=_user_text)
+                if not _send_ok_by_judge:
                     skip_by_model = True
-                    log.info("模型判断不用回 %s（%s）", chat_name,
-                             reply_text[:20])
-                    handled.append({"chat_id": chat_id, "chat_name": chat_name,
-                                    "ok": True, "skipped_by_model": True,
-                                    "reply": reply_text})
-                    continue
+                    log.info("judge 判这条不该发 %s：%r", chat_name,
+                             reply_text[:30])
                 _save_reply_cache(chat_id, last_ts, reply_text)
 
             if dry_run:
@@ -610,6 +603,24 @@ def reply_once(dry_run: bool = False,
                                 "ok": True, "dry_run": True,
                                 "reply": reply_text})
                 continue
+
+            # ⑩ 第 10 步：关键词命中过 → 拿**小猫自己应的话**问 judge，
+            #    它答应了才真的改档位。这样档位由猫的性格决定，
+            #    而不是「用户说了那几个字就机械执行」。
+            if _candidate:
+                agreed = llm_mod.confirm_preset(
+                    reply_text, _candidate["label"], _user_text, _llm_cfg)
+                if agreed:
+                    try:
+                        _apply_preset(chat_name, _candidate)
+                        log.info("小猫答应「%s」→ %s 档位改为该值（%s）",
+                                 _candidate["label"], chat_name,
+                                 _candidate["values"])
+                    except Exception:
+                        log.exception("改档位失败 %s", chat_name)
+                else:
+                    log.info("小猫没答应（%r）→ %s 档位不变",
+                             reply_text[:24], chat_name)
 
             sent = send_text_to(chat_name, reply_text)
             sent_ok = bool(sent["ok"])

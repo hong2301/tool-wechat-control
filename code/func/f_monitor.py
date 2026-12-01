@@ -45,6 +45,44 @@ STATUS_NEW = "new"
 STATUS_PENDING = "pending"
 STATUS_REPLYING = "replying"
 
+# 白名单缓存：配置改完 1 秒内生效，不用每轮都读盘
+_WL_CACHE = {"at": 0.0, "dm": [], "groups": []}
+
+
+def _whitelist() -> dict:
+    """读 reply.json 的 dm / groups（1 秒缓存）。
+
+    **白名单由监控模块负责**：不在这里的会话根本不写进待回复列表，
+    回复模块那边就完全不用考虑白名单（它拿到的都是该回的）。
+    """
+    now = time.time()
+    if now - _WL_CACHE["at"] < 1.0:
+        return _WL_CACHE
+    try:
+        from ..common.config import load_reply_config
+        cfg = load_reply_config()
+        _WL_CACHE["dm"] = list(cfg.get("dm") or [])
+        _WL_CACHE["groups"] = list(cfg.get("groups") or [])
+        _WL_CACHE["at"] = now
+    except Exception:
+        log.exception("读白名单失败，沿用上次的")
+    return _WL_CACHE
+
+
+def _in_whitelist(cid: str, name: str, is_group: bool) -> bool:
+    items = _whitelist()["groups" if is_group else "dm"]
+    if not items:
+        return False
+    for x in items:
+        x = str(x or "").strip()
+        if not x:
+            continue
+        if cid and x == cid:
+            return True
+        if name and (x == name or x in name or name in x):
+            return True
+    return False
+
 # replying 超过这个秒数就当作「死会话」清掉（进程崩了、异常退出没走 mark_done）
 REPLYING_TTL_S = 600
 
@@ -414,6 +452,13 @@ def monitor(interval: int = DEFAULT_INTERVAL,
                                 (state.get("done") or {}).get(cid) or 0):
                             state["pending"].pop(cid, None)
                             continue
+                        # 白名单（monitor 负责）：不在名单里的会话根本不进
+                        # 待回复列表 —— 回复模块那边就不用再判一遍。
+                        if not _in_whitelist(cid, meta["chat_name"],
+                                             cid.endswith("@chatroom")):
+                            state["pending"].pop(cid, None)
+                            continue
+
                         # 对方最后说话 → 待回复（保留首次进入时间）
                         old = state["pending"].get(cid) or {}
                         meta["since"] = old.get("since") or now

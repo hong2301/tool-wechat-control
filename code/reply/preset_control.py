@@ -30,7 +30,6 @@ from __future__ import annotations
 import time
 from typing import Optional
 
-from . import llm as llm_mod
 from . import presets as presets_mod
 
 # 默认词表：**按长度降序**排列，长词先匹配。
@@ -170,14 +169,9 @@ def detect(messages: list, chat_name: str, is_group: bool,
     if not preset:
         return None
 
-    # 整句就是控制词本身（extra=0，如「安静」「闭嘴」）→ 语义不可能歧义，不用问模型。
-    # 只有「多余几个字」的情况（「安静点吧」「我喜欢安静点」）才让便宜模型判一下。
-    llm_cfg = cfg.get("llm") or {}
-    if extra > 0 and llm_cfg.get("enabled", False):
-        verdict = llm_mod.classify(text, llm_cfg)
-        if verdict is False:
-            # 模型说这不是在命令我 → 不调频率（档位仍由词表决定）
-            return None
+    # 这里**不再调模型**：关键词命中只是「候选」，语义对不对由第 10 步判——
+    # 把小猫自己应的话喂给 judge 模型，它答应了才真的改档位。
+    # （直接判「用户这句是不是命令」会被「你也给我闭嘴」这种骂人话骗过去。）
 
     kind = "group" if is_group else "dm"
     return {

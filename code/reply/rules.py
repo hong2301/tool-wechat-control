@@ -193,15 +193,28 @@ def _named_recently(messages: list, self_name: str) -> bool:
     return _scan_tail(messages, lambda m: _named_anywhere(m, self_name))
 
 
+def in_whitelist(chat_id: str, chat_name: str, is_group: bool,
+                 rules: dict) -> bool:
+    """这个会话在不在白名单里（私聊看 dm，群聊看 groups）。
+
+    给 reply_once 开头用：不在名单里的会话不查库、不检测关键词，
+    直接丢掉——省一次 ~140ms 的消息查询。
+    """
+    items = rules.get("groups" if is_group else "dm") or []
+    return bool(items) and _in_list(chat_id, str(chat_name or ""), items)
+
+
 def decide(chat_id: str, chat_name: str, is_group: bool,
            messages: list, rules: dict = None,
-           at_seen: dict = None) -> dict:
+           at_seen: dict = None, skip_probability: bool = False) -> dict:
     """判断该不该回。
 
     Args:
         messages: 该会话最近的消息（时间升序，含 side/text/sender/timestamp）
         rules: 规则 dict；省略时读 rules.json
         at_seen: 已处理过的 @ 去重表（``{key: {...}}``）
+        skip_probability: 跳过三档概率（控制指令命中时用——那条消息必须
+            送进 AI，让小猫自己决定答不答应）
     """
     rules = rules if rules is not None else load_rules()
     self_name = rules.get("self_name") or "salingo"
@@ -229,15 +242,16 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
 
     last = _last_msg(messages)
 
-    # 白名单：私聊列 dm、群聊列 groups（chat_id 或显示名匹配）
+    # 白名单**不在这里判**：monitor 写待回复列表前已经筛过，
+    # 能进来的都是该回的。decide 只负责「这条该不该现在回」。
     if is_group:
-        groups = rules.get("groups") or []
-        if not groups or not _in_list(chat_id, name, groups):
-            return _no("群聊不在白名单")
         # 三档概率（at / mention / other）来自「默认 + 本会话覆盖」。
         # @ 要去重：同一条 @ 被处理过就不再算「新 @」，否则在我方回复落库前
         # （~12s）那段窗口里，每次来新闲聊都会重新扫到旧 @ → 连环必回。
         prm = reply_params(rules, chat_id, name, is_group)
+        if skip_probability:
+            prm = {"at": 1.0, "mention": 1.0, "other": 1.0,
+                   "cooldown_seconds": prm["cooldown_seconds"]}
         at_all = find_at_messages(messages, self_name)
         at_new = [m for m in at_all if at_key(chat_id, m) not in (at_seen or {})]
         at_new_keys = [at_key(chat_id, m) for m in at_new]
@@ -258,12 +272,12 @@ def decide(chat_id: str, chat_name: str, is_group: bool,
                 return _no(f"群聊概率未命中（{prob:.0%}）")
             hit_mode = f"群聊概率命中（{prob:.0%}）"
     else:
-        dm = rules.get("dm") or []
-        if not dm or not _in_list(chat_id, name, dm):
-            return _no("私聊不在白名单")
         # 私聊没有 @ 功能，但「提到我的名字」语义等同于群里的 @：
         # 长按头像看到的就是名字，所以名字出现走 mention 档（默认必回）。
         prm = reply_params(rules, chat_id, name, is_group)
+        if skip_probability:
+            prm = {"at": 1.0, "mention": 1.0, "other": 1.0,
+                   "cooldown_seconds": prm["cooldown_seconds"]}
         if _named_recently(messages, self_name):
             prob = prm["mention"]
             if prob <= 0 or random.random() >= prob:
