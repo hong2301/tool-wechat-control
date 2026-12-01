@@ -287,6 +287,22 @@ def _apply_preset(chat_name: str, cmd: dict) -> None:
     save_reply_config({"reply_overrides": ov})
 
 
+def _msg_clock(m: dict) -> str:
+    """消息的 HH:MM。
+
+    优先用 ``time`` 字符串（引擎返回的 "2026-11-29 19:31:00"）；
+    没有就退回 ``timestamp`` 整数。两个都缺返回空串（不显示时间前缀）。
+    这样打桩只给 timestamp 也能出时间，不会静默丢信息。
+    """
+    t = str((m or {}).get("time") or "")
+    if len(t) >= 16:
+        return t[11:16]
+    ts = int((m or {}).get("timestamp") or 0)
+    if ts:
+        return time.strftime("%H:%M", time.localtime(ts))
+    return ""
+
+
 def _build_prompt(chat_name: str, is_group: bool, messages: list,
                   has_at: bool = False) -> str:
     """只负责转发：原始对话 + 一句「微信那边来消息」，不写提示词。
@@ -306,8 +322,7 @@ def _build_prompt(chat_name: str, is_group: bool, messages: list,
     for m in messages[-CONTEXT_LIMIT:]:
         who = "我" if m.get("side") == "me" else (m.get("sender") or chat_name)
         text = (m.get("text") or "").replace("\n", " ")
-        t = str(m.get("time") or "")
-        hhmm = t[11:16] if len(t) >= 16 else ""      # "2026-11-29 19:31:00" -> "19:31"
+        hhmm = _msg_clock(m)
         prefix = f"[{hhmm}] " if hhmm else ""
         lines.append(f"{prefix}{who}：{text}")
     return "\n".join(lines)
@@ -320,7 +335,7 @@ def _context(chat_name: str, is_group: bool, messages: list) -> dict:
         "recent": [
             {"who": "我" if m.get("side") == "me" else (m.get("sender") or chat_name),
              "text": m.get("text") or "",
-             "time": m.get("time") or ""}
+             "time": m.get("time") or _msg_clock(m)}
             for m in messages[-CONTEXT_LIMIT:]
         ],
     }
