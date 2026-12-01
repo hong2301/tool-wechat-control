@@ -288,19 +288,13 @@ def _apply_preset(chat_name: str, cmd: dict) -> None:
 
 
 def _msg_clock(m: dict) -> str:
-    """消息的 HH:MM。
+    """消息的 HH:MM，**只认 ``time`` 字段**（引擎给的 "2026-11-29 19:31:00"）。
 
-    优先用 ``time`` 字符串（引擎返回的 "2026-11-29 19:31:00"）；
-    没有就退回 ``timestamp`` 整数。两个都缺返回空串（不显示时间前缀）。
-    这样打桩只给 timestamp 也能出时间，不会静默丢信息。
+    不用 ``timestamp`` 整数：那是排序/去重用的，拿来当展示时间是另一套
+    来源，两套并存迟早对不上。缺 time 就不显示前缀。
     """
     t = str((m or {}).get("time") or "")
-    if len(t) >= 16:
-        return t[11:16]
-    ts = int((m or {}).get("timestamp") or 0)
-    if ts:
-        return time.strftime("%H:%M", time.localtime(ts))
-    return ""
+    return t[11:16] if len(t) >= 16 else ""
 
 
 def _build_prompt(chat_name: str, is_group: bool, messages: list,
@@ -312,7 +306,7 @@ def _build_prompt(chat_name: str, is_group: bool, messages: list,
     head = (f"你的微信来消息了：{chat_name}" +
             ("（群聊）" if is_group else "（私聊）"))
     # 带上时间：之前只给「谁：内容」，salingo 全靠猜，说时间不准。
-    # 只在头部给一次「现在」，每条消息不带时间戳（避免把注意力带到时间上）。
+    # 每条前加 [HH:MM]（来自消息的 time 字段），头部再给一次「现在」。
     lines = [head, f"现在 {time.strftime('%H:%M')}"]
     # 被 @ 时是必回，不给「不回」的选项（避免模型对 @ 也说不用回）。
     # 没有 @ 时才让它自己判断：群聊里「晚安」「哈哈」这类收尾话不该必回。
@@ -322,9 +316,9 @@ def _build_prompt(chat_name: str, is_group: bool, messages: list,
     for m in messages[-CONTEXT_LIMIT:]:
         who = "我" if m.get("side") == "me" else (m.get("sender") or chat_name)
         text = (m.get("text") or "").replace("\n", " ")
-        # 每条消息不带时间戳：模型看到 [19:31] 会把注意力分到时间上，
-        # 也容易被「几小时前的消息」带偏。现在几点上面那行已经给了。
-        lines.append(f"{who}：{text}")
+        hhmm = _msg_clock(m)
+        prefix = f"[{hhmm}] " if hhmm else ""
+        lines.append(f"{prefix}{who}：{text}")
     return "\n".join(lines)
 
 
