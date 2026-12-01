@@ -312,7 +312,7 @@ def _build_prompt(chat_name: str, is_group: bool, messages: list,
     head = (f"你的微信来消息了：{chat_name}" +
             ("（群聊）" if is_group else "（私聊）"))
     # 带上时间：之前只给「谁：内容」，salingo 全靠猜，说时间不准。
-    # 每条前加 [HH:MM]，头部给一次「现在」。
+    # 只在头部给一次「现在」，每条消息不带时间戳（避免把注意力带到时间上）。
     lines = [head, f"现在 {time.strftime('%H:%M')}"]
     # 被 @ 时是必回，不给「不回」的选项（避免模型对 @ 也说不用回）。
     # 没有 @ 时才让它自己判断：群聊里「晚安」「哈哈」这类收尾话不该必回。
@@ -322,9 +322,9 @@ def _build_prompt(chat_name: str, is_group: bool, messages: list,
     for m in messages[-CONTEXT_LIMIT:]:
         who = "我" if m.get("side") == "me" else (m.get("sender") or chat_name)
         text = (m.get("text") or "").replace("\n", " ")
-        hhmm = _msg_clock(m)
-        prefix = f"[{hhmm}] " if hhmm else ""
-        lines.append(f"{prefix}{who}：{text}")
+        # 每条消息不带时间戳：模型看到 [19:31] 会把注意力分到时间上，
+        # 也容易被「几小时前的消息」带偏。现在几点上面那行已经给了。
+        lines.append(f"{who}：{text}")
     return "\n".join(lines)
 
 
