@@ -84,7 +84,7 @@ def _in_whitelist(cid: str, name: str, is_group: bool) -> bool:
     return False
 
 # replying 超过这个秒数就当作「死会话」清掉（进程崩了、异常退出没走 mark_done）
-REPLYING_TTL_S = 600
+REPLYING_TTL_S = 180
 
 CSV_COLUMNS = ["chat", "last_time", "status"]
 
@@ -236,7 +236,30 @@ def _load_state(path: str) -> dict:
     return {"pending": {}, "replying": {}, "done": {}}
 
 
-def _save_state(path: str, state: dict) -> None:
+def _save_state(path: str, state: dict, trust_replying: bool = True) -> None:
+    """写 state。
+
+    ``trust_replying=False`` 时，保存前把内存里的 ``replying`` 换成磁盘上的
+    最新版本 —— monitor 只负责读它判断「这个会话在回复中」，**绝不写它**。
+
+    为什么必须这样：monitor 主循环是
+        load(state) → 同步三块 → 解密/扫描（几百 ms）→ save(全量)
+    如果这期间 reply 已经把某个会话从 replying 里删掉了（mark_done），
+    monitor 拿的是旧快照，save 时会把它**写回去**（复活）——那个会话就再也
+    不会进 pending，整条链路卡到 10 分钟 TTL 才自愈。
+    """
+    if not trust_replying:
+        try:
+            fresh = _load_state(path)
+            # replying 归 reply 独占：用磁盘最新的，别拿旧快照写回去
+            state["replying"] = fresh.get("replying") or {}
+            # done 也是 reply 写的：合并时取最大值，绝不让旧快照覆盖倒退
+            merged = dict(fresh.get("done") or {})
+            for k, v in (state.get("done") or {}).items():
+                merged[k] = max(int(v or 0), int(merged.get(k) or 0))
+            state["done"] = merged
+        except Exception:
+            log.exception("读最新 state 失败，沿用内存里的")
     state["updated_at"] = _fmt(int(time.time()))
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with _FileLock(path):
@@ -482,7 +505,8 @@ def monitor(interval: int = DEFAULT_INTERVAL,
                 dirty = bool(changed or expired or first_wrote is False)
                 if dirty:
                     _write_csv(out_path, state)
-                    _save_state(state_path, state)
+                    # replying 归 reply 独占，monitor 只读不写（防竞态复活）
+                    _save_state(state_path, state, trust_replying=False)
                     first_wrote = True
 
                 if touched and on_new:

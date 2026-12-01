@@ -264,6 +264,25 @@ def _recent_messages(chat_id: str, limit: int = CONTEXT_LIMIT) -> list:
         return []
 
 
+def _mark_done_verified(chat_id: str, last_ts: int = 0) -> None:
+    """mark_done + 回读校验。
+
+    monitor 主循环曾经用旧快照把 replying 写回去（复活），那条会话就再也
+    进不了 pending。现在 monitor 已经不写 replying 了，这里再兜一层：
+    清完回读，如果还在就再清一次并告警（能暴露残留频率）。
+    """
+    mark_done(chat_id, last_ts=last_ts)
+    try:
+        from code.common.paths import data_dir
+        from code.func.f_monitor import _load_state
+        p = os.path.join(data_dir(), "reply_state.json")
+        if chat_id in (_load_state(p).get("replying") or {}):
+            log.warning("replying 被覆盖，重试清理 %s", chat_id)
+            mark_done(chat_id, last_ts=last_ts)
+    except Exception:
+        log.exception("mark_done 校验失败 %s", chat_id)
+
+
 def _match_preset_command(is_group: bool, messages: list, rules: dict):
     """最后一条消息是不是「控制指令」（改这个会话的回复频率）。"""
     cfg = rules.get("preset_control") or {}
@@ -492,7 +511,7 @@ def reply_once(dry_run: bool = False,
             # 处理过也要把它取走：monitor 在时间窗口内会持续把这条消息写回
             # pending，不清理就会每轮空转（日志刷屏、pending 永不消失）。
             mark_replying(chat_id)
-            mark_done(chat_id, last_ts=last_ts)
+            _mark_done_verified(chat_id, last_ts=last_ts)
             skipped.append({"chat_id": chat_id, "chat_name": chat_name,
                             "reason": "这条消息已经处理过"})
             log.info("跳过 %s：这条消息已经处理过", chat_name)
@@ -501,7 +520,7 @@ def reply_once(dry_run: bool = False,
         if not messages:
             # 拿不到上下文（消息还没落库）——同样要取走，等下一轮新消息再进
             mark_replying(chat_id)
-            mark_done(chat_id, last_ts=last_ts)
+            _mark_done_verified(chat_id, last_ts=last_ts)
             skipped.append({"chat_id": chat_id, "chat_name": chat_name,
                             "reason": "取不到上下文"})
             log.info("跳过 %s：取不到上下文", chat_name)
@@ -516,7 +535,7 @@ def reply_once(dry_run: bool = False,
             _last = _last_reply_at(chat_id)
             if _last and time.time() - _last < _cd:
                 mark_replying(chat_id)
-                mark_done(chat_id, last_ts=last_ts)
+                _mark_done_verified(chat_id, last_ts=last_ts)
                 skipped.append({"chat_id": chat_id, "chat_name": chat_name,
                                 "reason": f"冷却中（{_cd}s）"})
                 log.info("跳过 %s：冷却中（%ds 内刚回过）", chat_name, _cd)
@@ -533,7 +552,7 @@ def reply_once(dry_run: bool = False,
             # 跳过也要「取走」（mark_replying -> mark_done），否则群聊概率会
             # 每轮重抽、日志刷屏。下一轮有新消息时会重新进入 pending。
             mark_replying(chat_id)
-            mark_done(chat_id, last_ts=last_ts)
+            _mark_done_verified(chat_id, last_ts=last_ts)
             _mark_handled(chat_id, last_ts)
             log.info("跳过 %s：%s", chat_name, decision["reason"])
             skipped.append({"chat_id": chat_id, "chat_name": chat_name,
@@ -654,7 +673,7 @@ def reply_once(dry_run: bool = False,
             if ai_gave_up:
                 # AI 没回：这条消息算处理过了（推进 done + handled），
                 # 不重试、不发任何话术。下一轮不会重复问 AI。
-                mark_done(chat_id, last_ts=last_ts)
+                _mark_done_verified(chat_id, last_ts=last_ts)
                 _mark_handled(chat_id, last_ts)
                 _clear_retry(chat_id)
                 _clear_reply_cache(chat_id)
@@ -663,7 +682,7 @@ def reply_once(dry_run: bool = False,
                 # 必须在这里清 replying / 记 done，否则：
                 #   1) finally 会当成失败去 _bump_retry（重试 3 次后记 failed）
                 #   2) replying 没人清，list_pending 会一直返回空（等 600s TTL）
-                mark_done(chat_id, last_ts=last_ts)
+                _mark_done_verified(chat_id, last_ts=last_ts)
                 _mark_handled(chat_id, last_ts)
                 _clear_retry(chat_id)
                 _clear_reply_cache(chat_id)
@@ -676,7 +695,7 @@ def reply_once(dry_run: bool = False,
                 _set_reply_at(chat_id)
                 # 发完立刻释放 replying：重复回复靠 _mark_handled(last_ts) 兜，
                 # 不靠「保持 replying N 秒」这种时间窗。
-                mark_done(chat_id, last_ts=last_ts)
+                _mark_done_verified(chat_id, last_ts=last_ts)
             else:
                 n = _bump_retry(chat_id)
                 if n >= MAX_SEND_RETRIES:
@@ -685,14 +704,14 @@ def reply_once(dry_run: bool = False,
                     log.warning("放弃 %s：连续 %d 次发送失败，这条消息不再重试"
                                 "（已记入 reply_handled.json 的 failed）", chat_name, n)
                     _mark_handled(chat_id, last_ts)
-                    mark_done(chat_id, last_ts=last_ts)
+                    _mark_done_verified(chat_id, last_ts=last_ts)
                     _clear_reply_cache(chat_id)
                     _clear_retry(chat_id)
                 else:
                     log.warning("发送失败 %s（第 %d/%d 次），%d 秒后重试",
                                 chat_name, n, MAX_SEND_RETRIES, RETRY_DELAY_SEC)
                     # 不推进 done：只把 replying 清掉，下一轮还会进待回复
-                    mark_done(chat_id)
+                    _mark_done_verified(chat_id)
             time.sleep(0.2)
 
     if handled or skipped:
