@@ -459,6 +459,9 @@ def reply_once(dry_run: bool = False,
 
     handled, skipped = [], []
     _t0 = time.time()
+    # 冷却专用规则副本：控制指令改完配置后只刷新这一份，
+    # decide()（概率判定）仍用本轮开头的快照 —— 那才是「下次识别生效」。
+    cooldown_rules = None
     log.info("本轮待回复 %d 个会话", len(pending))
 
     for item in pending:
@@ -483,13 +486,15 @@ def reply_once(dry_run: bool = False,
             if _cmd:
                 try:
                     _apply_preset(chat_name, _cmd)
-                    log.info("控制指令 %s：%s「%s」→ %s（%s，本轮冷却立即生效）",
-                             chat_name, _cmd["sender"], _cmd["text"],
-                             _cmd["label"], _cmd["values"])
-                    # 重读配置：步骤 3 的冷却是「机制」，必须用刚改过的值。
-                    # 例如从「禁言」（冷却 99999）切到「热闹起来」（冷却 1 秒）时，
-                    # 若还用轮开头的快照，这条消息就会被旧冷却挡掉。
-                    rules = rules_mod.load_rules(rules_path)
+                    log.info("控制指令 %s：%s「%s」→ %s（%s，冷却立即生效、"
+                             "概率下次生效）", chat_name, _cmd["sender"],
+                             _cmd["text"], _cmd["label"], _cmd["values"])
+                    # 只刷新冷却这一份：
+                    #   · 冷却是「机制」——刚说「热闹起来」不该还被旧的
+                    #     99999 秒冷却挡着（用户明确要求）。
+                    #   · 概率是「回复判定」——说「禁言」时这条指令本身仍该
+                    #     按旧频率回一句「好」，下一条起才安静。
+                    cooldown_rules = rules_mod.load_rules(rules_path)
                 except Exception:
                     log.exception("控制指令执行失败 %s", chat_name)
 
@@ -514,7 +519,8 @@ def reply_once(dry_run: bool = False,
 
         # 冷却：来自「默认 + 本会话覆盖」，0 = 不冷却（私聊默认 0）
         # 放在控制指令之后 —— 指令已经执行完了，这里只决定「这条消息回不回」。
-        _cd = int(rules_mod.reply_params(rules, chat_id, chat_name,
+        _cd = int(rules_mod.reply_params(cooldown_rules or rules, chat_id,
+                                        chat_name,
                                         is_group)["cooldown_seconds"])
         if _cd:
             _last = _last_reply_at(chat_id)
