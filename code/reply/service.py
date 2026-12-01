@@ -301,7 +301,7 @@ def _build_prompt(chat_name: str, is_group: bool, messages: list,
     # 被 @ 时是必回，不给「不回」的选项（避免模型对 @ 也说不用回）。
     # 没有 @ 时才让它自己判断：群聊里「晚安」「哈哈」这类收尾话不该必回。
     if not has_at:
-        lines.append("你看看要回吗？不用回就只回 [不回复了]")
+        lines.append("不回复的话发送[不回复了]")
     lines.append("")
     for m in messages[-CONTEXT_LIMIT:]:
         who = "我" if m.get("side") == "me" else (m.get("sender") or chat_name)
