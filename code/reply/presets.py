@@ -18,14 +18,19 @@ PRESET_LABEL = {
 
 # 群聊：@ 恒为 1（不管什么档，@ 我一定回）
 # 私聊：没有 @；提及（名字出现）恒为 1，语义等同群里的 @
+#
+# 禁言的冷却是 1 秒，**不是 99999**：
+#   禁言靠 other=0 / mention=0 把「随便聊」挡住就够了，
+#   冷却一旦拉满会把 @ 和「叫名字」也一起封死（实测 22:16 设禁言后
+#   27 小时内谁 @ 都不回）。冷却和禁言是两件事，不要互相顶。
 PRESETS = {
     "dm": {
-        "mute":   {"mention": 1, "other": 0,   "cooldown_seconds": 99999},
+        "mute":   {"mention": 1, "other": 0,   "cooldown_seconds": 1},
         "quiet":  {"mention": 1, "other": 0.1, "cooldown_seconds": 10},
         "lively": {"mention": 1, "other": 1,   "cooldown_seconds": 1},
     },
     "group": {
-        "mute":   {"at": 1, "mention": 0,   "other": 0,   "cooldown_seconds": 99999},
+        "mute":   {"at": 1, "mention": 0,   "other": 0,   "cooldown_seconds": 1},
         "quiet":  {"at": 1, "mention": 0.3, "other": 0.1, "cooldown_seconds": 10},
         "lively": {"at": 1, "mention": 1,   "other": 1,   "cooldown_seconds": 1},
     },
