@@ -550,7 +550,7 @@ def reply_once(dry_run: bool = False,
         mark_replying(chat_id)
         sent_ok = False
         skip_by_model = False
-        fallback_done = False
+        ai_gave_up = False
         try:
             # 上次生成过、只是没发出去 → 直接复用，不再问 AI
             reply_text = _cached_reply(chat_id, last_ts)
@@ -565,27 +565,16 @@ def reply_once(dry_run: bool = False,
                 ans = client.ask(prompt, context=ctx, addr=peer_addr,
                                  timeout_ms=timeout_ms)
                 if not ans["ok"]:
-                    # B1：AI 没回（超时/不可用）→ 用微信发一句兜底话术，
-                    # 让对方知道机器人还在、只是这会儿卡了。发完就退出。
+                    # AI 没回（超时/不可用）：**什么都不发，直接退出**。
+                    # 用户明确不要「我这会儿有点卡」这种兜底话术——那像机器人，
+                    # 而且真人本来也经常不回消息。
                     log.warning("%s 没回 %s：%s", client._peer_name(peer_addr),
                                 chat_name, ans.get("status") or ans.get("error"))
-                    ack = str(rules.get("fallback_ack") or "").strip()
-                    if ack:
-                        try:
-                            fb = send_text_to(chat_name, ack)
-                            if fb.get("ok"):
-                                fallback_done = True   # 兜底发出去了，别再重试刷屏
-                            log.info("已发兜底话术 %s：%s（%d 字）", chat_name,
-                                     "成功" if fb.get("ok") else fb.get("message"),
-                                     len(ack))
-                        except Exception:
-                            log.exception("兜底话术发送失败 %s", chat_name)
-                    # ok=False 是对的（这一轮没产生有效回复），
-                    # 但带上 fallback 标记，消费方能区分「超时且已兜底」和
-                    # 「超时且兜底也没发出去」。
+                    # 超时就当这一轮结束：不重试（重试 = 再等 90 秒，用户已经
+                    # 等了这么久，再来一次只会让他更懵）、不兜底、不推进任何东西。
+                    ai_gave_up = True
                     handled.append({"chat_id": chat_id, "chat_name": chat_name,
-                                    "ok": False, "fallback": fallback_done,
-                                    "status": ans.get("status"),
+                                    "ok": False, "status": ans.get("status"),
                                     "error": ans.get("error")})
                     continue
 
@@ -637,9 +626,9 @@ def reply_once(dry_run: bool = False,
                             "ok": False, "status": "exception",
                             "error": f"{type(e).__name__}: {e}"})
         finally:
-            if fallback_done:
-                # AI 没回、已经用微信说了兜底话术 → 这条算处理完成，
-                # 推进 done / 记 handled，避免下一轮又发一遍兜底。
+            if ai_gave_up:
+                # AI 没回：这条消息算处理过了（推进 done + handled），
+                # 不重试、不发任何话术。下一轮不会重复问 AI。
                 mark_done(chat_id, last_ts=last_ts)
                 _mark_handled(chat_id, last_ts)
                 _clear_retry(chat_id)
