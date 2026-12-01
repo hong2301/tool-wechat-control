@@ -28,6 +28,7 @@ from code.common.logs import get_logger
 from code.func import send_text_to
 from code.func.f_monitor import list_pending, mark_done, mark_replying
 from code.reply import llm as llm_mod, preset_control
+from code.reply import presets as presets_mod
 from . import client, rules as rules_mod
 
 log = get_logger(__name__)
@@ -307,9 +308,13 @@ def _build_prompt(chat_name: str, is_group: bool, messages: list,
             ("（群聊）" if is_group else "（私聊）"))
     # 带上时间：之前只给「谁：内容」，salingo 全靠猜，说时间不准。
     # 每条前加 [HH:MM]（来自消息的 time 字段），头部再给一次「现在」。
-    # 不再让模型输出「[不回复了]」这种占位标记：要不要发由 reply 侧的
-    # judge 模型看「对方说的 + 它准备回的」来判（llm.should_send）。
-    lines = [head, f"现在 {time.strftime('%H:%M')}", ""]
+    lines = [head, f"现在 {time.strftime('%H:%M')}"]
+    # 被 @ 时不问（必回）；没被 @ 时提醒它「看看要不要回复」。
+    # 但**不再指定 [不回复了] 那种占位标记**——要不要发由 reply 侧的
+    # judge 模型看它自己写了什么来判（llm.should_send）。
+    if not has_at:
+        lines.append("看看要不要回复")
+    lines.append("")
     for m in messages[-CONTEXT_LIMIT:]:
         who = "我" if m.get("side") == "me" else (m.get("sender") or chat_name)
         text = (m.get("text") or "").replace("\n", " ")
@@ -587,9 +592,13 @@ def reply_once(dry_run: bool = False,
                 # 要不要发：交给 judge 模型看「对方说的 + 它准备回的」。
                 # 不再用「[不回复了]」占位标记（太固化），也不再靠关键词。
                 # 模型挂了 → should_send 返回 True，宁可发也不吞消息。
+                _ctx = chr(10).join(
+                    f"{'我' if m.get('side') == 'me' else (m.get('sender') or chat_name)}"
+                    f"：{m.get('text') or ''}"
+                    for m in messages[-6:])
                 _send_ok_by_judge = llm_mod.should_send(
                     reply_text, chat_name, is_group, _llm_cfg,
-                    user_text=_user_text)
+                    context_text=_ctx)
                 if not _send_ok_by_judge:
                     skip_by_model = True
                     log.info("judge 判这条不该发 %s：%r", chat_name,
@@ -604,22 +613,27 @@ def reply_once(dry_run: bool = False,
                                 "reply": reply_text})
                 continue
 
-            # ⑩ 第 10 步：关键词命中过 → 拿**小猫自己应的话**问 judge，
-            #    它答应了才真的改档位。这样档位由猫的性格决定，
-            #    而不是「用户说了那几个字就机械执行」。
+            # ⑩ 第 10 步：关键词命中只是**触发条件**。真正切哪一档由模型
+            #    看【对话 + 猫自己的回复】判出来——不是关键词先定好再确认。
+            #    猫说「好，我闭嘴」→ mute；说「你想得美」→ 不调。
             if _candidate:
-                agreed = llm_mod.confirm_preset(
-                    reply_text, _candidate["label"], _user_text, _llm_cfg)
-                if agreed:
+                _convo = chr(10).join(
+                    f"{'我' if m.get('side') == 'me' else (m.get('sender') or chat_name)}"
+                    f"：{m.get('text') or ''}"
+                    for m in messages[-CONTEXT_LIMIT:])
+                _pick = llm_mod.decide_preset(_convo, reply_text, _llm_cfg)
+                if _pick:
                     try:
-                        _apply_preset(chat_name, _candidate)
-                        log.info("小猫答应「%s」→ %s 档位改为该值（%s）",
-                                 _candidate["label"], chat_name,
-                                 _candidate["values"])
+                        _vals = presets_mod.values_for(
+                            "group" if is_group else "dm", _pick)
+                        _apply_preset(chat_name, {"values": _vals,
+                                                  "label": _pick})
+                        log.info("第 10 步判为「%s」→ %s 档位改为 %s",
+                                 _pick, chat_name, _vals)
                     except Exception:
                         log.exception("改档位失败 %s", chat_name)
                 else:
-                    log.info("小猫没答应（%r）→ %s 档位不变",
+                    log.info("第 10 步判为不调整（猫回：%r）→ %s 档位不变",
                              reply_text[:24], chat_name)
 
             sent = send_text_to(chat_name, reply_text)
