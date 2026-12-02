@@ -366,6 +366,14 @@ def _enrich(msg: dict, chat_id: str, chat_name: str, is_group: bool,
     # 统一字段名：side / sender（调用方不必记 is_sender / sender_side / sender_name）
     msg["side"] = msg.get("sender_side") or ("me" if msg.get("is_sender") else "other")
     msg["sender"] = msg.get("sender_name")
+    # 系统消息（10000/10002）**无条件**归到 system。
+    # 上游 sender_model 的判定顺序是 Name2Id → 内容证据 → origin_source==1
+    # → 系统类型 → unknown，所以 origin_source==1 的系统消息会先被判成 me
+    # （本机实测 85 条系统消息里有 7 条 origin=1）。系统消息既不是「我」发的，
+    # 也不是「对方」发的，单独一类才对——否则前端会显示成我说的话。
+    if base_type in SYSTEM_TYPES:
+        msg["side"] = "system"
+        msg["sender"] = "系统消息"
     msg["text"] = compose_text(msg)
 
     parsed = msg.get("xml_parsed")
