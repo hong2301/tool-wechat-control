@@ -131,7 +131,13 @@ def table_for_chat(db_path: str, chat_id: str) -> Optional[str]:
 
 
 def name2id(db_path: str) -> dict:
-    """分片内 ``{rowid: user_name}``；没有该表返回 {}。"""
+    """**该分片自己的** ``{rowid: user_name}``；没有该表返回 {}。
+
+    ⚠️ 必须按分片读，不能读一次全局复用：同一个账号的不同分片各有自己的
+    ``Name2Id``，行数都不一样（本机实测 biz_message_0=2 / media_0=6 /
+    message_0=39 / message_fts=39）。``real_sender_id`` 只在本分片内有意义，
+    拿去查别的分片的 Name2Id 必然指错人。
+    """
     try:
         conn = sqlite3.connect(db_path)
         try:
