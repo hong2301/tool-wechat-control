@@ -419,15 +419,24 @@ def parse_chat(decrypted_dir: str, chat_id: str, **kwargs) -> dict:
 def chat_table_index(decrypted_dir: str) -> List[dict]:
     """列出库里每个会话消息表：``[{chat_id, chat_name, is_group, db_path, table}]``。
 
-    会话 id 由分片内 ``Name2Id`` 的 md5 反查得到；反查不到的用
-    ``unknown_<hash>`` 占位（这种表通常是缓存/已注销会话）。
+    会话 id 靠 md5 反查。**反查池子必须包含 contact + session 的全部 username**：
+    分片自己的 ``Name2Id`` 只是「出现过」的子集（本机 51 个联系人只进了 39 个），
+    一个从没发过言的群只在 contact 里、Name2Id 里没有 —— 只查 Name2Id 会把它
+    退化成 ``unknown_<hash>``，全库导出时就解析不出来。
     """
     from . import wx_contact
     names = {c["username"]: c for c in wx_contact.chats(decrypted_dir)}
+    # 反查池：contact 全集 + session 全集，再叠加各分片的 Name2Id
+    pool = set(names)
+    try:
+        pool |= {c["wxid"] for c in wx_contact.contacts(decrypted_dir) if c.get("wxid")}
+    except Exception:
+        log.exception("读 contact 全集失败，反查池只剩 session")
     out = []
     for sh in wx_source.shards(decrypted_dir):
         mapping = wx_source.name2id(sh["db_path"])
-        md5_to_id = {wx_source.md5_chat(u): u for u in mapping.values()}
+        ids = pool | {u for u in mapping.values() if u}
+        md5_to_id = {wx_source.md5_chat(u): u for u in ids}
         for table in sh["chat_tables"]:
             h = table[4:]
             chat_id = md5_to_id.get(h) or md5_to_id.get(h.lower())
