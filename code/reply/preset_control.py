@@ -49,18 +49,6 @@ _NOISE = set(
     "-—_/\\|"
 )
 
-# 剔掉 @我、我的名字、标点之后，控制词之外还允许剩几个字。
-#
-# 定成 1 是实测出来的（不是拍脑袋）：
-#   「安静」/「安静点」/「闭嘴」   多 0 → 过
-#   「安静点吧」/「你安静点」      多 1 → 过
-#   「我喜欢安静点」              多 3 → 挡（在说自己的喜好）
-#   「他太吵了安静点」             多 4 → 挡（在说别人）
-#   「安静的书店不错」             多 6 → 挡
-#
-# 放宽到 4 的收益只是多过几句，代价是放进「我喜欢安静点」这类误触发。
-# 有 LLM 层兜的时候可以调大（配置 max_extra_chars），默认不开 LLM 就要保守。
-DEFAULT_MAX_EXTRA = 1
 
 
 def _ordered_keywords(keywords: dict) -> list:
@@ -85,30 +73,30 @@ def _normalize(text: str, self_name: str = "") -> str:
     return "".join(ch for ch in body if ch not in _NOISE)
 
 
-def match_detail(text: str, keywords: dict = None, self_name: str = "",
-                 max_extra: int = DEFAULT_MAX_EXTRA):
-    """匹配并给出细节：``(档位, 命中的词, 多余字数)``，没命中返回 ``(None, None, 0)``。
+def match_detail(text: str, keywords: dict = None, self_name: str = ""):
+    """匹配并给出细节：``(档位, 命中的词)``，没命中返回 ``(None, None)``。
 
-    「多余字数」= 句子里除控制词之外还剩几个字，用来决定要不要再问模型：
-    0 表示整句就是这个词本身（「安静」「安静点」），语义不会歧义，不用问。
+    **不限制句子长度**：只判「句子里有没有控制词」。
+    早先有个 max_extra（除控制词外还允许多少字），那是没有 judge 模型时代的
+    保守措施——现在档位和"要不要真执行"都由第 10 步的模型判，
+    关键词只负责「要不要跑那一步」，所以长度限制只会误伤长句
+    （实测：「叫他俩都出来聊天 热闹点」被它挡在门外，指令完全失效）。
     """
     body = _normalize(text, self_name)
     if not body:
-        return None, None, 0
+        return None, None
     for word, preset in _ordered_keywords(keywords or DEFAULT_KEYWORDS):
         w = _normalize(word)
         if not w or w not in body:
             continue
-        extra = len(body) - len(w)
-        if extra <= max_extra:
-            return preset, word, extra
-    return None, None, 0
+        return preset, word
+    return None, None
 
 
-def match_preset(text: str, keywords: dict = None, self_name: str = "",
-                 max_extra: int = DEFAULT_MAX_EXTRA) -> Optional[str]:
+def match_preset(text: str, keywords: dict = None,
+                 self_name: str = "") -> Optional[str]:
     """从一句话里认出档位，认不出返回 None（只看关键词，不调模型）。"""
-    preset, _, _ = match_detail(text, keywords, self_name, max_extra)
+    preset, _ = match_detail(text, keywords, self_name)
     return preset
 
 
@@ -163,9 +151,8 @@ def detect(messages: list, chat_name: str, is_group: bool,
         return None
 
     text = _msg_text(last)
-    preset, _word, extra = match_detail(
-        text, cfg.get("keywords"), self_name=self_name,
-        max_extra=int(cfg.get("max_extra_chars", DEFAULT_MAX_EXTRA)))
+    preset, _word = match_detail(
+        text, cfg.get("keywords"), self_name=self_name)
     if not preset:
         return None
 

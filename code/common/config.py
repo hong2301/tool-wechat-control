@@ -275,10 +275,6 @@ REPLY_DEFAULTS = {
     "preset_control": {
         "enabled": True,
         "max_age_minutes": 5,
-        # 剔掉 @名/名字/标点后，控制词之外还允许剩几个字。
-        # 1 = 「安静点吧」「你安静点」过得去，「我喜欢安静点」挡住。
-        # 开了 llm 之后可以调大（语义由模型把关）。
-        "max_extra_chars": 1,
         "keywords": {
             "mute": ["禁言", "闭嘴", "别说话", "安静"],
             "quiet": ["安静点", "安静一点", "不要那么吵", "少说点", "小声点"],
