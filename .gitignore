@@ -34,4 +34,5 @@ build/
 *.exe
 dist/data/
 dist/log/
+dist/skill/          # 技能包快照（源在 skill/，build 时同步过来）
 wechat_ctrl_dir/

@@ -64,6 +64,31 @@ TARGETS = {
 }
 
 
+def _sync_skill_package(ctrl_exe: str) -> None:
+    """把 ``skill/`` + ctrl exe 同步成 ``dist/skill/``（技能包，整目录可分发）。
+
+    ``skill/SKILL.md`` 是唯一源（git 管理）；``~/.pi/agent/skills/wechat-ctrl/``
+    是部署产物。dist/skill/ 是两者之间的"打包快照"，comet 那边从这拷。
+    """
+    src_skill = os.path.join(ROOT, "skill")
+    if not os.path.isdir(src_skill):
+        print("WARN: 没有 skill/ 目录，跳过技能包同步")
+        return
+    dst_dir = os.path.join(DIST, "skill")
+    os.makedirs(dst_dir, exist_ok=True)
+
+    sk = os.path.join(src_skill, "SKILL.md")
+    if os.path.isfile(sk):
+        shutil.copy2(sk, os.path.join(dst_dir, "SKILL.md"))
+    else:
+        print("WARN: skill/SKILL.md 不存在")
+    try:
+        shutil.copy2(ctrl_exe, os.path.join(dst_dir, os.path.basename(ctrl_exe)))
+    except (OSError, shutil.SameFileError) as e:
+        print(f"WARN: 同步 ctrl 到技能包失败: {e}")
+    print(f"技能包: {dst_dir}")
+
+
 def build(target: str = "ctrl", mode: str = "onefile", deploy: bool = True) -> int:
     cfg = TARGETS.get(target)
     if not cfg:
@@ -135,6 +160,11 @@ def build(target: str = "ctrl", mode: str = "onefile", deploy: bool = True) -> i
             print(f"完成: {dst} ({size:.1f} MB)")
         except PermissionError:
             print(f"WARN: dist 被占用，产物留在 {exe}")
+
+        # ctrl 是 pi 技能的命令级 exe —— 顺带把 skill/ 同步成一份完整的技能包
+        # （dist/skill/ = SKILL.md + wechat_ctrl.exe），给别人拷的时候直接整目录拿走。
+        if target == "ctrl":
+            _sync_skill_package(dst)
         return 0
 
     src_dir = os.path.join(BUILD, "dist", target, name)
