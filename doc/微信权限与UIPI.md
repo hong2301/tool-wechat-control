@@ -206,6 +206,40 @@ CreateFileW(path, GENERIC_READ|GENERIC_WRITE, share_mode=0, ...)
 
 ---
 
+## UIPI 是**单向**的：高可以控低，低控不了高
+
+这条决定了「谁该是什么权限」：
+
+```
+控制器 High  + 微信 Medium   →  正常（高控低允许）
+控制器 Medium + 微信 High    →  全挂（低控高被拦）
+两边同级别（High/High 或 Medium/Medium） → 正常
+```
+
+**所以不是"必须提权"，而是"两边不能反向"。**
+
+推论：
+
+- 微信是普通权限（安装在非 Program Files 目录）→ **控制器也不需要提权**
+- 微信被升级器提成 High → 要么把微信降回普通权限，要么把控制器也提到 High
+
+### ⚠️ deploy.ps1 千万不要提权跑
+
+`deploy.ps1` 用管理员权限执行时，它启动的 `wechat_monitor.exe` / `wechat_reply.exe`
+**继承 High**。之后：
+
+```
+普通权限 Stop-Process  →  Access denied（停不掉）
+普通权限读 ExecutablePath →  空（判断实例逻辑失效）
+```
+
+实测（comet 那边）：一次提权 deploy 之后，4 个服务进程全是 High，
+普通权限 `Stop-Process` 全报 Access denied，得再提权一次才能清掉。
+
+**正确做法**：`deploy.ps1` 用普通权限跑（它本来就不需要提权，只需要目录写权限——见下一节 ACL）。
+
+---
+
 ## 部署到 Program Files 时的 ACL 坑
 
 `C:\Program Files` 和 `D:\Program Files` 默认只有**管理员**能写，普通权限的
