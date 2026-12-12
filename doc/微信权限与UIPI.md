@@ -83,6 +83,18 @@ Get-CimInstance Win32_Process | Where-Object { $_.Name -in @('HiddenTray.exe','C
 新微信继承 High 完整性
 ```
 
+**为什么两台机器表现不同**（2026-12-12 对比实测）：
+
+```
+sun     微信装在 C:\Program Files\Tencent\Weixin    ← 升级要管理员权限写
+        升级后微信变 High  →  UIPI 拦死
+
+comet   微信装在 D:\Weixin\Weixin.exe                ← 普通目录，升级不需要提权
+        一直是 Medium     →  从没出过这个问题
+```
+
+**所以「同一个版本、同样的代码，一台坏一台好」不奇怪——差异在安装位置。**
+
 判断方法：**看微信主进程的父进程**
 
 ```powershell
