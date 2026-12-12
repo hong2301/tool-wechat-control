@@ -2,7 +2,7 @@
 #
 # ===== 改这里：目标路径（每台机器不同）=====
 param(
-    [string]$TargetDir = "C:\Program Files\微信控制器",
+    [string]$TargetDir = "C:\Program Files\WeChatController",
     [string]$StageDir  = "$env:TEMP\wxctrl_stage",
     [string[]]$Only = @(),  # 只换这几个（空 = 三个全换）
     [switch]$NoStop,        # 只拷文件，不停/不起进程
