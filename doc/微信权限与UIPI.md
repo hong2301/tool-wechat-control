@@ -194,6 +194,31 @@ CreateFileW(path, GENERIC_READ|GENERIC_WRITE, share_mode=0, ...)
 
 ---
 
+## 部署到 Program Files 时的 ACL 坑
+
+`C:\Program Files` 和 `D:\Program Files` 默认只有**管理员**能写，普通权限的
+`silent-start.vbs` / 程序自己写 `log/` 会报 `PermissionError`。
+
+**现象**：新目录建好后第一次 `status` 就失败，日志都写不进去。
+
+**一次性授权**（用管理员 PowerShell 跑一次）：
+
+```powershell
+icacls "C:\Program Files\WeChatController" /grant "$env:USERNAME:(OI)(CI)M" /T
+```
+
+- `(OI)(CI)` = 继承到子文件和子目录
+- `M` = Modify（读写改）
+- `/T` = 递归应用到已有内容
+
+**为什么不用整体提权**：程序本身不需要管理员权限，只是需要对自己的目录有写权限。
+授一次 ACL 之后，普通权限跑就行（也避开了另一头的 UIPI 问题）。
+
+> 实测：comet 那边改名后第一次 `status` 报 `PermissionError: log/...`，加这条 icacls 就好。
+> sun 这边 `D:\Program Files\微信控制器` 早期部署时已经授权过，所以没遇到。
+
+---
+
 ## 附录：读进程完整性级别
 
 ```python
