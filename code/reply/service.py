@@ -611,10 +611,12 @@ def reply_once(dry_run: bool = False,
                 # 要不要发：交给 judge 模型看「对方说的 + 它准备回的」。
                 # 不再用「[不回复了]」占位标记（太固化），也不再靠关键词。
                 # 模型挂了 → should_send 返回 True，宁可发也不吞消息。
+                # 给 judge 的上下文：整段对话（10 条）——
+                # 「互道再见又来回说」这种循环只能从语境看出来，看一句话判不了
                 _ctx = chr(10).join(
                     f"{'我' if m.get('side') == 'me' else (m.get('sender') or chat_name)}"
                     f"：{m.get('text') or ''}"
-                    for m in messages[-6:])
+                    for m in messages[-10:])
                 _send_ok_by_judge = llm_mod.should_send(
                     reply_text, chat_name, is_group, _llm_cfg,
                     context_text=_ctx)
@@ -622,6 +624,10 @@ def reply_once(dry_run: bool = False,
                     skip_by_model = True
                     log.info("judge 判这条不该发 %s：%r", chat_name,
                              reply_text[:30])
+                    # 必须 continue —— 不 continue 就会照常走到 send_text_to，
+                    # 那 judge 的判断等于没生效（[不回复了] 就是这么被发出去的）。
+                    # continue 会进 finally 的 elif skip_by_model 分支做 mark_done。
+                    continue
                 _save_reply_cache(chat_id, last_ts, reply_text)
 
             if dry_run:
