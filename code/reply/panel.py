@@ -340,7 +340,19 @@ function effOf(kind, name) {
 }
 
 // 长按标题切「局域网 / Tailscale」两套外链地址（隐藏功能，不改布局）
-let tailMode = false;
+// 组网模式：优先 URL 参数 ?net=tail / ?net=lan，其次按访问地址判断
+// （Tailscale 是 100.64.0.0/10，用 100.127.42.20:8767 打开 → 自动进组网模式）。
+// 不再用「长按标题切换」——那属于隐藏手法，链接本身就该有语义。
+function detectTailMode() {
+  try {
+    const q = new URLSearchParams(location.search).get('net');
+    if (q === 'tail') return true;
+    if (q === 'lan') return false;
+  } catch (e) {}
+  const m = location.hostname.match(/^100\\.(\\d+)\\./);
+  return !!(m && +m[1] >= 64 && +m[1] <= 127);
+}
+let tailMode = detectTailMode();
 
 function renderLinks() {
   const nav = document.getElementById('links');
@@ -490,56 +502,6 @@ function moveSlider() {
   slider.style.width = active.offsetWidth + 'px';
 }
 
-function bindTitleLongPress() {
-  const h1 = document.querySelector('h1');
-  if (!h1) return;
-  let timer = null, fired = false, startPt = null;
-
-  const fire = () => {
-    fired = true;
-    tailMode = !tailMode;
-    try { localStorage.setItem('tailMode', tailMode ? '1' : '0'); } catch (e) {}
-    renderLinks();
-    toast(tailMode ? '外链已切到 Tailscale' : '外链已切回局域网');
-  };
-  const cancel = () => clearTimeout(timer);
-
-  // 触摸和鼠标是两套事件：pointerdown 在手机上会被系统的
-  // 「滚动/长按选词」打断成 pointercancel，所以这里分开绑。
-  const start = (e) => {
-    fired = false;
-    const t = (e && e.touches && e.touches[0]) || e || {};
-    startPt = {x: t.clientX || 0, y: t.clientY || 0};
-    // preventDefault 挡住长按选词和系统菜单（只作用在这个小标题上）
-    if (e && e.cancelable) e.preventDefault();
-    const sel = window.getSelection && window.getSelection();
-    if (sel && sel.rangeCount) sel.removeAllRanges();
-    clearTimeout(timer);
-    timer = setTimeout(fire, 600);
-  };
-
-  // 手指/鼠标动了才取消（给 12px 容差，避免手抖误判）
-  const maybeCancel = (e) => {
-    if (!startPt) { cancel(); return; }
-    const t = (e && e.touches && e.touches[0]) || e || {};
-    const dx = Math.abs((t.clientX || 0) - startPt.x);
-    const dy = Math.abs((t.clientY || 0) - startPt.y);
-    if (dx > 12 || dy > 12) cancel();
-  };
-
-  h1.addEventListener('touchstart', start, {passive: false});
-  h1.addEventListener('touchmove', maybeCancel, {passive: true});
-  h1.addEventListener('touchend', cancel);
-  h1.addEventListener('touchcancel', cancel);
-
-  h1.addEventListener('mousedown', start);
-  h1.addEventListener('mousemove', maybeCancel);
-  h1.addEventListener('mouseup', cancel);
-  h1.addEventListener('mouseleave', cancel);
-
-  h1.addEventListener('contextmenu', e => e.preventDefault());
-  h1.addEventListener('click', e => { if (fired) e.preventDefault(); });
-}
 
 function bindTabs() {
   document.querySelectorAll('.tab').forEach(b => {
@@ -568,10 +530,9 @@ async function load() {
   if (!r.ok) { toast(r.message || '载入失败', true); return; }
   CFG = r.data;
   CFG.reply_overrides = CFG.reply_overrides || {};
-  try { tailMode = localStorage.getItem('tailMode') === '1'; } catch (e) {}
+  tailMode = detectTailMode();
   render();
   bindTabs();
-  bindTitleLongPress();
 }
 
 function addItem(listKey) {
